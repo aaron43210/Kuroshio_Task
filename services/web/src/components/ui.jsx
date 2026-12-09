@@ -1,9 +1,9 @@
-// src/components/ui.jsx - small building blocks: square icons, cards, tiles, badges, period picker
+// src/components/ui.jsx - small building blocks: icons, cards, tiles, badges, period picker
 
 import { useState } from 'react';
 import { PERIODS } from '../plant.js';
 
-// Square line icons: straight lines and rectangles only (no curves), square line ends
+// Line icons with rounded ends, to match the rounded cards
 const ICON_PATHS = {
   overview: <><rect x="3" y="3" width="8" height="8" /><rect x="13" y="3" width="8" height="5" /><rect x="13" y="10" width="8" height="11" /><rect x="3" y="13" width="8" height="8" /></>,
   machine: <><rect x="3" y="7" width="18" height="12" /><polyline points="7,7 7,3 17,3 17,7" /><line x1="7" y1="13" x2="17" y2="13" /></>,
@@ -24,7 +24,7 @@ const ICON_PATHS = {
 export function Icon({ name, size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-      strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {ICON_PATHS[name]}
     </svg>
   );

@@ -124,8 +124,8 @@ export default function ChatPanel() {
     <aside className="chat" aria-label="Copilot chat">
       <div className="chat-head">
         <div>
-          <div className="chat-title"><Icon name="chat" />Ask the copilot</div>
-          <div className="chat-sub">Answers come from your meter data, with every step shown</div>
+          <div className="chat-title"><Icon name="chat" />Ask a question</div>
+          <div className="chat-sub">Answers come only from your meter data</div>
         </div>
         <button type="button" className="icon-btn" onClick={() => setOpen(false)} title="Close"
           aria-label="Close the chat"><Icon name="close" size={14} /></button>
@@ -134,8 +134,7 @@ export default function ChatPanel() {
       <div className="chat-body" ref={bodyRef} aria-live="polite">
         {messages.length === 0 && (
           <>
-            <p className="chat-intro">Ask anything about your machines, electricity, costs, alerts or data, in your own
-              words.{suggestions.length > 0 && ' Not sure where to start? These come from what is in your data now:'}</p>
+            <p className="chat-intro">Ask in your own words, for example about costs, idle time or a machine.{suggestions.length > 0 && ' Or tap one:'}</p>
             <div className="chips">
               {suggestions.map(q => <button key={q} type="button" className="chip" onClick={() => send(q)}>{q}</button>)}
             </div>
@@ -147,7 +146,7 @@ export default function ChatPanel() {
           : (
             <div key={k} className={'msg bot' + (m.error ? ' error' : '')}>
               <RichText text={m.content} />
-              {m.tools && <Trace tools={m.tools} check={m.check} ms={m.ms} />}
+              {m.tools && <Trace tools={m.tools} check={m.check} />}
             </div>
           )))}
 
@@ -165,7 +164,7 @@ export default function ChatPanel() {
   );
 }
 
-function Trace({ tools, check, ms }) {
+function Trace({ tools, check }) {
   const checkText = {
     pass: 'Every number was matched to the data.',
     retried: 'Every number was matched to the data (after one correction).',
@@ -174,7 +173,7 @@ function Trace({ tools, check, ms }) {
   };
   return (
     <details className="trace">
-      <summary>How I got this answer ({tools.length} step{tools.length === 1 ? '' : 's'}, {(ms / 1000).toFixed(1)} s)</summary>
+      <summary>How I got this answer ({tools.length} step{tools.length === 1 ? '' : 's'})</summary>
       {tools.length === 0 && <div className="trace-step">No data was needed for this answer.</div>}
       {tools.map((t, k) => (
         <div key={k} className="trace-step">

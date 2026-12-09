@@ -3,11 +3,11 @@
 // The unbalance charts draw the limits from the standards (get_reference 'thresholds'), so the
 // owner sees the line a machine must stay under, with its name in words.
 
-import { useParams } from 'react-router-dom';
+import { NavLink, useParams } from 'react-router-dom';
 import { tool } from '../api.js';
 import { usePlant } from '../App.jsx';
 import LineChart from '../components/LineChart.jsx';
-import { Card, ErrorBox, HEALTH, HealthBadge, Loading, PeriodPicker, StateBadge, StatTile } from '../components/ui.jsx';
+import { Card, ErrorBox, HealthBadge, Loading, PeriodPicker, StateBadge, StatTile } from '../components/ui.jsx';
 import { fmt, site, formatLocal, loadSeries, machines, machineById, PERIODS, periodWindow, windowArgs } from '../plant.js';
 import useData from '../useData.js';
 
@@ -48,6 +48,14 @@ export default function Machines() {
 
   return (
     <>
+      <nav className="machine-tabs" aria-label="Machines">
+        {machines().map(m => (
+          <NavLink key={m.id} to={'/machines/' + m.id} className={'pill' + (m.id === id ? ' active' : '')}>
+            <span className="swatch" style={{ background: m.color }} />{m.name}
+          </NavLink>
+        ))}
+      </nav>
+
       <header className="page-header">
         <div>
           <h1 className="page-title">{machine.name}</h1>
@@ -55,9 +63,7 @@ export default function Machines() {
           <div className="verdict">
             <HealthBadge health={risk ? risk.health : null} />
             {now && <StateBadge state={now.state} />}
-            {risk && <span>{risk.rank === 1 && risk.health !== 'good'
-              ? 'Needs attention first of all ' + machines().length + ' machines.'
-              : HEALTH[risk.health].word + ' - rank ' + risk.rank + ' of ' + machines().length + ' by risk.'}</span>}
+            {risk && risk.rank === 1 && risk.health !== 'good' && <span>Look at this machine first.</span>}
           </div>
         </div>
         <div className="filters">
@@ -71,45 +77,39 @@ export default function Machines() {
       <div className="stats-row">
         <StatTile icon="energy" label="Power now" value={now ? fmt(now.p_total_kw, 1) : '-'} unit="kW"
           hint={pct === null ? '' : fmt(pct) + ' % of its ' + fmt(machine.ratedKw) + ' kW maximum'} />
-        <StatTile icon="money" label="Cost in period" value={total ? fmt(total.cost_aed) : '-'} unit={site().currency}
+        <StatTile icon="money" label="Electricity cost" value={total ? fmt(total.cost_aed) : '-'} unit={site().currency}
           hint={total ? fmt(total.energy_kwh) + ' kWh used' : ''} />
         <StatTile icon="idle" label="Wasted while idle" value={total ? fmt(total.idle_cost_aed) : '-'} unit={site().currency}
           hint={total ? fmt(total.idle_h, 1) + ' hours on but not producing' : ''} />
-        <StatTile icon="alert" label="Motor health (unbalance)"
-          value={risk && risk.current_unbalance_now_pct !== null ? fmt(risk.current_unbalance_now_pct, 1) : '-'} unit="%"
-          hint={data ? 'Check soon above ' + data.limits.current_unbalance.warning_pct + ' %, act above ' +
-            data.limits.current_unbalance.critical_pct + ' %' : ''} />
-        <StatTile icon="chart" label="Risk score" value={risk ? fmt(risk.score) : '-'} unit=""
-          hint="0 = nothing to worry about" />
       </div>
 
       {risk && (
-        <Card title="What to know" help="Why this machine has its health verdict, worst first.">
+        <Card title="What to know" help="Why we gave this machine its health rating, most important first.">
           <ul style={{ paddingLeft: 18 }}>
-            {risk.reasons.map(r => <li key={r}>{r}</li>)}
+            {risk.reasons.map(r => <li key={r}>{r.replace(/_/g, ' ')}</li>)}
           </ul>
         </Card>
       )}
 
       {data && (
         <>
-          <Card title="Power drawn over time"
-            help="How hard the machine worked. Flat near zero = off; low and flat = idle; high = producing.">
-            <LineChart times={data.power.times} unit="kW"
+          <Card title="How hard it worked"
+            help="Near zero = off. Low and flat = on but idle (wasting money). High = making product.">
+            <LineChart times={data.power.times} unit="kW" openFrom={data.power.openFrom}
               series={[{ id, name: machine.name, color: machine.color, values: data.power.series[id] }]} />
           </Card>
 
-          <Card title="Current unbalance (motor health)"
-            help={'How unequal the current is on the 3 lines. A rising line is an early warning of a motor or wiring fault. Limits: ' +
-              data.limits.current_unbalance.clause + ' (' + data.limits.current_unbalance.standard.split(':')[0] + ').'}>
-            <LineChart times={data.iUnbal.times} unit="%" decimals={2} shadeGaps={false}
-              limits={limitLines(data.limits.current_unbalance)}
-              breakNote="Breaks in the line: the machine was off or lightly loaded, when unbalance is not judged."
-              series={[{ id, name: machine.name, color: machine.color, values: data.iUnbal.series[id] }]} />
-          </Card>
-
           <details className="more">
-            <summary>Technical details: the 3 power lines and supply voltage</summary>
+            <summary>For your electrician: motor and supply checks</summary>
+            <Card title="Current unbalance (motor health)"
+              help={'How unequal the current is on the 3 lines. A rising line is an early warning of a motor or wiring fault. Limits: ' +
+                data.limits.current_unbalance.clause + ' (' + data.limits.current_unbalance.standard.split(':')[0] + ').'}>
+              <LineChart times={data.iUnbal.times} openFrom={data.iUnbal.openFrom} unit="%" decimals={2} shadeGaps={false}
+                limits={limitLines(data.limits.current_unbalance)}
+                breakNote="Breaks in the line: the machine was off or lightly loaded, when unbalance is not judged."
+                series={[{ id, name: machine.name, color: machine.color, values: data.iUnbal.series[id] }]} />
+            </Card>
+
             {now && (
             <Card title="Each of the 3 power lines right now"
               help="A three-phase machine takes power through 3 wires. In a healthy machine the 3 numbers in each row are almost equal.">
@@ -127,7 +127,7 @@ export default function Machines() {
             <Card title="Voltage unbalance (supply quality)"
               help={'How unequal the voltage is on the 3 lines. If it is high on several machines at once, the cause is the grid supply. Limits: ' +
                 data.limits.voltage_unbalance.clause + '.'}>
-              <LineChart times={data.vUnbal.times} unit="%" decimals={2} shadeGaps={false}
+              <LineChart times={data.vUnbal.times} openFrom={data.vUnbal.openFrom} unit="%" decimals={2} shadeGaps={false}
                 limits={limitLines(data.limits.voltage_unbalance)}
                 series={[{ id, name: machine.name, color: machine.color, values: data.vUnbal.series[id] }]} />
             </Card>

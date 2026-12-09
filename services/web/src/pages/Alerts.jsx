@@ -51,8 +51,7 @@ export default function Alerts() {
       <header className="page-header">
         <div>
           <h1 className="page-title">Alerts</h1>
-          <p className="page-sub">Something went past a limit from an electrical standard, or a meter misbehaved.
-            "Act today" alerts come first. Each one says what happened, the likely cause and what to check.</p>
+          <p className="page-sub">Things that need a look. "Act today" comes first. Each one says what happened and what to check.</p>
         </div>
         <div className="filters">
           <div className="seg" role="group" aria-label="Alert type">

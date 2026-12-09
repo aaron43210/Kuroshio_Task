@@ -1,4 +1,4 @@
-// src/App.jsx - the shell: sidebar (pages) | page content | copilot chat (always on the right)
+// src/App.jsx - the shell: top bar (pages, data freshness) | page content | copilot chat (on the right)
 //
 // Shared state lives here so the period filter scopes every page:
 //   status  - get_plant_status (each machine's state now, and the data's "now": as_of)
@@ -10,8 +10,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import { tool } from './api.js';
 import ChatPanel from './components/ChatPanel.jsx';
-import { HEALTH, Icon } from './components/ui.jsx';
-import { loadPlant, machines, PERIODS, site } from './plant.js';
+import { loadPlant, PERIODS, site } from './plant.js';
 import Overview from './pages/Overview.jsx';
 import Machines from './pages/Machines.jsx';
 import Alerts from './pages/Alerts.jsx';
@@ -71,37 +70,27 @@ export default function App() {
     <PlantContext.Provider value={value}>
       <BrowserRouter>
         <div className="shell">
-          <aside className="sidebar">
+          <header className="topbar">
             <div className="brand">
-              <div className="brand-name">Plant Copilot</div>
-              <div className="brand-sub">{plantReady ? site().name : ''}</div>
+              <span className="brand-mark" aria-hidden="true" />
+              <div>
+                <div className="brand-name">Plant Copilot</div>
+                <div className="brand-sub">{plantReady ? site().name : ''}</div>
+              </div>
             </div>
             <nav className="nav" aria-label="Pages">
-              <div className="nav-section">Plant</div>
-              <NavLink to="/" end className="nav-item"><Icon name="overview" />Overview</NavLink>
-              <NavLink to="/alerts" className="nav-item"><Icon name="alert" />Alerts</NavLink>
-              <div className="nav-section">Machines</div>
-              {plantReady && machines().map(m => {
-                const health = HEALTH[healthOf(m.id)];
-                return (
-                  <NavLink key={m.id} to={'/machines/' + m.id} className="nav-item nav-machine"
-                    title={health ? m.name + ': ' + health.word : m.name}>
-                    <span className="swatch" style={{ background: m.color }} />
-                    <span className="nav-machine-name">{m.name}</span>
-                    {health && <span className={'health-dot ' + health.cls} aria-label={health.word} />}
-                  </NavLink>
-                );
-              })}
-              <div className="nav-section">Trust</div>
-              <NavLink to="/data" className="nav-item"><Icon name="quality" />Data quality</NavLink>
+              <NavLink to="/" end className="nav-item">Home</NavLink>
+              <NavLink to="/machines" className="nav-item">Machines</NavLink>
+              <NavLink to="/alerts" className="nav-item">Alerts</NavLink>
             </nav>
-            <div className="sidebar-foot">
-              {status ? <>Data up to<br /><strong>{status.as_of}</strong> (plant time)</> : 'Connecting...'}
-              {checkedAt && <div className="muted">Checked {checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, every minute</div>}
-              {error && status && <div className="stale" role="status">Refresh failed: showing older data, retrying</div>}
+            <div className="fresh" role="status">
+              {status ? <>Live data up to <strong>{status.as_of.slice(11, 16)}</strong></> : 'Connecting...'}
+              {checkedAt && <span className="muted"> · checked {checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+              {error && status && <div className="stale">Could not refresh: showing older data, retrying</div>}
             </div>
-          </aside>
+          </header>
 
+          <div className="body">
           <main className="content">
             {error && !status && (
               <div className="error-box" role="alert">{error.message}</div>
@@ -119,6 +108,7 @@ export default function App() {
           </main>
 
           {plantReady && <ChatPanel />}
+          </div>
         </div>
       </BrowserRouter>
     </PlantContext.Provider>
