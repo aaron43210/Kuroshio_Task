@@ -149,6 +149,33 @@ Each common "bigger" design was considered and rejected **for this scale**, with
 
 The result: every number is testable, every answer is traceable, and the whole system runs on a laptop.
 
+## Scaling and resilience patterns: what is used, and when to add more
+
+The load is small: 5 readings per 40 s (about 11,000 a day), 61 MB for 4 weeks, one owner and a few staff. The
+benchmark measured about 11,500 readings per second, so sharding, Kafka or a service mesh would add risk without
+benefit. The patterns that matter at this size are built in, in their simplest form:
+
+| Pattern | Used here | Where |
+|---|---|---|
+| Caching | yes | tool results cached for 30 s (shorter than the 40 s meter interval); pre-computed day totals (35 rows instead of 300,000 readings) |
+| Queueing | simple | alert wording runs as a background loop with a daily token budget; meters resend and ingest is safe to resend to |
+| Circuit breaker / graceful failure | simple | the chat fails fast ("busy, try again in N s"), shows raw tool results when the AI quota runs out, and works without an LLM key; the dashboard never needs the LLM |
+| Timeouts and isolation | yes | 500 ms per tool query, 2 s for ad-hoc SQL, separate database roles and connection pools |
+| Rate limiting | yes | 20 tool calls per second per key; the gateway limits the chat |
+| Safe retries | yes | a resent reading is never counted twice (key = machine + time; totals recomputed, never incremented) |
+| Replication | not yet | first step for production (below) |
+| Sharding | no | not needed below hundreds of millions of rows a day |
+
+When each becomes worth adding:
+
+| Method | Add it when | First step |
+|---|---|---|
+| Replication | going to production (losing the database means losing the data) | managed Postgres with a standby and backups; later a read replica for the tools |
+| Shared cache (Redis) | more than one tools-api worker | move the 30 s tool cache to Redis |
+| Message queue (MQTT / Kafka) | meters on unreliable networks, or thousands of meters | an edge gateway that buffers and resends |
+| Circuit breaker library | many users and a paid LLM with outages | open after N failures; show tool results directly |
+| Sharding | about 10,000+ machines, or many plants with separate data | partition by plant first; TimescaleDB already splits data into time chunks |
+
 ## Design trade-offs accepted
 
 | Decision | Benefit | Cost we accept |
