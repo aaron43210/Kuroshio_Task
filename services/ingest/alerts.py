@@ -474,8 +474,8 @@ def llm_explanation(cfg, alert):
 
 
 def explain_pending(conn, cfg, limit):
-    """Purpose: replace up to `limit` template explanations with LLM text: critical, then warning, then info
-    notices; open before closed; newest first.
+    """Purpose: replace up to `limit` template explanations of abnormal alerts (alerts.explain_severities) with
+    LLM text: critical before warning, open before closed, newest first. Each alert is explained once.
     Assumption: background work stops for the day at llm.background_daily_tokens, so the chat keeps the
                 provider's daily quota (the template text stays until the next day)."""
     if not cfg.settings['alerts']['llm_explanations'] or not llm.has_key(cfg) or time.monotonic() < llm_pause['until']:
@@ -487,9 +487,9 @@ def explain_pending(conn, cfg, limit):
     if llm_spent['tokens'] >= cfg.settings['llm']['background_daily_tokens']:
         return 0
     with conn.cursor() as cur:
-        cur.execute("SELECT * FROM alerts WHERE explained_by = 'template' ORDER BY "
+        cur.execute("SELECT * FROM alerts WHERE explained_by = 'template' AND severity = ANY(%s) ORDER BY "
                     "CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, is_open DESC, "
-                    "started_at DESC LIMIT %s", (limit,))
+                    "started_at DESC LIMIT %s", (cfg.settings['alerts']['explain_severities'], limit))
         pending = cur.fetchall()
     done = 0
     for alert in pending:
@@ -511,13 +511,14 @@ def explain_pending(conn, cfg, limit):
 
 
 def run_cycle(conn, cfg):
-    """Purpose: one minute of the background loop: rules on the recent window, then explanations."""
+    """Purpose: one minute of the background loop: rules on the recent window, then explanations of new abnormal alerts."""
     with conn.cursor() as cur:
         clock = data_clock(cur, cfg)
     if clock is None:
         return {'opened': 0, 'updated': 0, 'closed': 0, 'explained': 0}
     start = clock - datetime.timedelta(hours=cfg.settings['alerts']['recent_window_h'])
     counts = run_rules(conn, cfg, start, clock, clock)
+    # The LLM is called only when a new abnormal alert is waiting; a normal minute costs one small query, no tokens
     counts['explained'] = explain_pending(conn, cfg, cfg.settings['alerts']['explain_per_cycle'])
     return counts
 

@@ -53,11 +53,12 @@ alerts:
   recent_window_h: 6            # the loop re-checks the last 6 hours (late data is caught)
   clock: data                   # data = newest reading is "now" (demo); server = wall clock (production)
   close_after_min: 30           # an alert closes after 30 minutes without the problem
-  # Alert text is written by code from a template (facts, numbers, standard). Rewording it with the LLM adds no fact
-  # but runs in the background every minute and used up the free daily quota the chat needs, so it is off.
-  # To switch it on, best give it its own model (Groq counts quota per model).
-  llm_explanations: false
-  explain_per_cycle: 1          # when on: LLM explanations per minute; kept low so the chat keeps the per-minute quota
+  # Alert text is written by code from a template (facts, numbers, standard). The LLM rewords only abnormal alerts
+  # (critical and warning), once each, as soon as they open; a minute with no new abnormal alert makes no LLM call.
+  # Info notices keep the template. llm.background_daily_tokens caps the day, so the chat keeps the quota.
+  llm_explanations: true
+  explain_severities: [critical, warning]
+  explain_per_cycle: 3          # at most this many new alerts are explained per minute (about 800 tokens each)
 
 risk:                           # rank_machine_risk points (explainable, not ML)
   critical_alert: 40

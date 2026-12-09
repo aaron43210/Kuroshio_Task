@@ -17,7 +17,7 @@ All numbers below were measured on this repository, on 2026-12-09, on a laptop w
 |---|---|---|
 | Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
 | Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
-| Unit and integration tests | **128 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
+| Unit and integration tests | **129 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
 | Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
 | Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
 | Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
@@ -207,7 +207,7 @@ benefit. The patterns that matter at this size are built in, in their simplest f
 | Pattern | Used here | Where |
 |---|---|---|
 | Caching | yes | tool results cached for 30 s (shorter than the 40 s meter interval); pre-computed day totals (35 rows instead of 300,000 readings) |
-| Queueing | simple | alert wording runs as a background loop with a daily token budget; meters resend and ingest is safe to resend to |
+| Queueing | simple | alert wording runs in the background loop, only for new abnormal alerts, with a daily token budget; meters resend and ingest is safe to resend to |
 | Circuit breaker / graceful failure | simple | the chat fails fast ("busy, try again in N s"), shows raw tool results when the AI quota runs out, and works without an LLM key; the dashboard never needs the LLM |
 | Timeouts and isolation | yes | 500 ms per tool query, 2 s for ad-hoc SQL, separate database roles and connection pools |
 | Rate limiting | yes | 20 tool calls per second per key; the gateway limits the chat |
@@ -236,7 +236,7 @@ When each becomes worth adding:
 | Risk = explainable points (critical alert 40, warning 15, rising trend 10) | the owner sees *why* a machine ranks first | weights are judgement, not fitted to real failures |
 | Idle cost at the **marginal** tariff | switching off saves the last kWh, not the average one | one more concept to explain |
 | Fast path from word lists in config | common questions cost ~900 tokens instead of 4,600 | the lists need upkeep; unmatched questions simply take the normal loop |
-| Only the chat uses the LLM | the owner's questions are never starved by background work | alert text is the code's template wording (same facts and standard) |
+| LLM explains only abnormal alerts, once each | the owner's questions are never starved by background work | info notices keep the template text (same facts and standard) |
 | Local only, Docker Compose | one command on a laptop, as the brief asks | no cloud set-up in this repo (see Taking it to production) |
 
 ## Opening a plant in Dubai
@@ -276,7 +276,7 @@ against a real bill.
 | D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
 | D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
 | D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
-| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings, failover | **128 pass** |
+| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings, failover | **129 pass** |
 
 Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
 through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
@@ -355,8 +355,9 @@ queries flat. The first changes would be the read replica and the shared cache.
 - **The number check proves origin and unit, not reasoning.** A correct number in a wrong sentence can still pass;
   the visible trace makes this checkable.
 - **40-second data cannot see** harmonics, sags or bearing wear. The copilot says so and names the sensor needed.
-- **Free LLM tier.** About one question a minute. Only the chat uses the LLM: alert text comes from code
-  (`alerts.llm_explanations: false`), because background rewording used up the daily quota the chat needs.
+- **Free LLM tier.** About one question a minute. Alerts are found by code rules; the LLM explains only abnormal
+  alerts (critical and warning), once each, as soon as they open; normal minutes make no LLM call (daily token cap). Info notices
+  keep the code's template text. Rewording every alert every minute used up the daily quota the chat needs.
 - **Fresh, not pushed.** The dashboard shows "Data up to" and when it last checked; it refreshes every 10 s.
 
 ## Repository map
@@ -365,7 +366,7 @@ queries flat. The first changes would be the read replica and the shared cache.
 config/          rules and researched facts (site, tariff, thresholds, machines, LLM settings)
 sql/schema.sql   tables, views and indexes (chunk sizes, compression and retention come from settings.yaml)
 services/        gateway, web (React), ingest, tools_api, shared
-tests/           128 tests (pytest)
+tests/           129 tests (pytest)
 eval/            check_metrics, check_tools, run_eval (copilot), bench (speed), questions.yaml
 docs/            explainer, research memo and log, performance report, diagrams
 ```
