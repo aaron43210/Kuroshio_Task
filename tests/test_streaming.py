@@ -79,7 +79,7 @@ def test_stream_endpoint_sends_events_then_the_checked_answer(monkeypatch):
                 'route': 'tools', 'model': 'fake', 'usage': {'input_tokens': 1, 'output_tokens': 1},
                 'duration_ms': 1.0}
 
-    monkeypatch.setattr(main, 'check_agent', lambda key: ('web', False))
+    monkeypatch.setattr(main, 'check_agent', lambda key, client=None: ('web', False))
     monkeypatch.setattr(main.db, 'get_pool', lambda *args, **kwargs: None)
     monkeypatch.setattr(main.chat, 'answer', fake_answer)
     client = testclient.TestClient(main.app)
@@ -96,7 +96,7 @@ def test_stream_endpoint_reports_a_provider_error_as_a_line(monkeypatch):
     def no_key(*args, **kwargs):
         raise RuntimeError('no LLM key configured (GROQ_API_KEY); the tools and alerts still work')
 
-    monkeypatch.setattr(main, 'check_agent', lambda key: ('web', False))
+    monkeypatch.setattr(main, 'check_agent', lambda key, client=None: ('web', False))
     monkeypatch.setattr(main.db, 'get_pool', lambda *args, **kwargs: None)
     monkeypatch.setattr(main.chat, 'answer', no_key)
     lines = testclient.TestClient(main.app).post('/chat/stream', json={'question': 'Alerts?'}).text.splitlines()
@@ -115,3 +115,31 @@ def test_storage_follows_the_config(cfg, test_db):
     assert jobs[('readings', 'policy_retention')]['drop_after'] == str(keep['drop_raw_after_days']) + ' days'
     assert jobs[('agg_10m', 'policy_compression')]['compress_after'] == \
         str(keep['agg_10m_compress_after_days']) + ' days'
+
+
+def test_dashboard_settings_come_from_config(monkeypatch, cfg):
+    # The web app reads refresh, period buttons and the series cap from config: none is fixed in the frontend
+    main = pytest.importorskip('services.tools_api.main')
+    testclient = pytest.importorskip('fastapi.testclient')
+    monkeypatch.setattr(main, 'check_agent', lambda key, client=None: ('web', False))
+    body = testclient.TestClient(main.app).get('/dashboard').json()
+    assert body['refresh_s'] == cfg.settings['dashboard']['refresh_s']
+    assert body['max_series_points'] == cfg.settings['router']['max_series_points']
+    ids = [p['id'] for p in body['periods']]
+    assert body['default_period'] in ids and len(ids) == len(set(ids))
+    assert all(p['grain'] in ('10min', 'hour') and p['days'] > 0 for p in body['periods'])
+
+
+def test_rate_limit_counts_per_client_not_per_shared_key(monkeypatch, cfg):
+    # All browsers share the gateway's web key: one busy browser must not make the others wait
+    main = pytest.importorskip('services.tools_api.main')
+    fastapi = pytest.importorskip('fastapi')
+    monkeypatch.setattr(main, 'agent_keys', lambda: {'k': ('web', False)})
+    monkeypatch.setattr(main, '_calls', main.collections.defaultdict(main.collections.deque))
+    limit = cfg.settings['api']['rate_limit_per_s']
+    for _ in range(limit):
+        main.check_agent('k', '10.0.0.1')
+    with pytest.raises(fastapi.HTTPException) as error:
+        main.check_agent('k', '10.0.0.1')
+    assert error.value.status_code == 429
+    assert main.check_agent('k', '10.0.0.2') == ('web', False)   # another browser still gets in

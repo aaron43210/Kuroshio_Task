@@ -79,6 +79,14 @@ reporting:
   complete_day_share: 0.99      # a day with >= 99 % observed time counts as complete (carbon gap filling)
   low_coverage_pct: 95          # below this coverage an answer must say data is missing
 
+dashboard:                      # served to the web app by GET /dashboard; nothing here is fixed in the frontend code
+  refresh_s: 10                 # live view: a saved batch shows within this many seconds (status is never cached)
+  default_period: week
+  periods:                      # period buttons: a length back from the newest reading, and the chart grain
+    - {id: day, label: Last day, days: 1, grain: 10min}
+    - {id: week, label: Last 7 days, days: 7, grain: hour}
+    - {id: month, label: Last 28 days, days: 28, grain: hour}
+
 api:
   rate_limit_per_s: 20          # tool calls per second per agent key
   sandbox_pool_max: 4           # connections for sql_readonly

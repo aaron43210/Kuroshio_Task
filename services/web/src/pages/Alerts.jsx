@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { acknowledge, tool } from '../api.js';
 import { usePlant } from '../App.jsx';
 import { ErrorBox, Loading, PeriodPicker, SeverityBadge } from '../components/ui.jsx';
-import { machineById, PERIODS, periodWindow, windowArgs } from '../plant.js';
+import { machineById, periodById, periodWindow, windowArgs } from '../plant.js';
 import useData from '../useData.js';
 
 // Plain names for the alert rules
@@ -36,7 +36,7 @@ export default function Alerts() {
   const [openOnly, setOpenOnly] = useState(false);
   const [withIdle, setWithIdle] = useState(false);
   const [acks, setAcks] = useState({});              // acknowledgements made on this page: alert id -> ack
-  const period = PERIODS.find(p => p.id === periodId);
+  const period = periodById(periodId);
 
   const { data, error, loading } = useData(() => {
     if (!asOf) return new Promise(() => {});

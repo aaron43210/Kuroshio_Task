@@ -88,6 +88,18 @@ export async function askStream(question, history, onEvent) {
   throw new ApiError(0, 'The answer stopped before it was finished. Please ask again.');
 }
 
+// Display settings from config (refresh, period buttons, series point cap): GET /dashboard
+export async function dashboardSettings() {
+  let response;
+  try {
+    response = await fetch(API_BASE + '/dashboard');
+  } catch {
+    throw new ApiError(0, 'Cannot reach the server. Is `docker compose up` running?');
+  }
+  if (!response.ok) throw new ApiError(response.status, 'Could not load the dashboard settings');
+  return response.json();
+}
+
 // Mark an alert as handled: who looked at it and what they did (a person's action; the copilot never does this)
 export function acknowledge(alertId, by, note) {
   return post('/alerts/' + alertId + '/ack', { by, note });

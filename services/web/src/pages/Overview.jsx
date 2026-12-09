@@ -9,11 +9,11 @@ import { usePlant } from '../App.jsx';
 import BarChart from '../components/BarChart.jsx';
 import LineChart from '../components/LineChart.jsx';
 import { Card, ErrorBox, HealthBadge, Loading, PeriodPicker, StateBadge } from '../components/ui.jsx';
-import { fmt, site, loadSeries, machines, machineById, PERIODS, periodWindow, windowArgs } from '../plant.js';
+import { fmt, site, loadSeries, machines, machineById, periodById, periodWindow, windowArgs } from '../plant.js';
 import useData from '../useData.js';
 
 const USEFUL = { id: 'useful', name: 'While producing', color: 'var(--accent)' };
-const WASTE = { id: 'waste', name: 'While idle (wasted)', color: '#f2a600' };
+const WASTE = { id: 'waste', name: 'While idle (wasted)', color: 'var(--m8)' };   // the same amber as the palette's slot 8
 
 async function loadOverview(asOf, period) {
   const win = periodWindow(asOf, period);
@@ -28,7 +28,7 @@ async function loadOverview(asOf, period) {
 
 export default function Overview() {
   const { asOf, status, healthOf, periodId, setPeriodId } = usePlant();
-  const period = PERIODS.find(p => p.id === periodId);
+  const period = periodById(periodId);
   const { data, error, loading } = useData(
     () => (asOf ? loadOverview(asOf, period) : new Promise(() => {})), [asOf, periodId]);
 

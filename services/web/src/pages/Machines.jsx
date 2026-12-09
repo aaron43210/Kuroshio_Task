@@ -8,7 +8,7 @@ import { tool } from '../api.js';
 import { usePlant } from '../App.jsx';
 import LineChart from '../components/LineChart.jsx';
 import { Card, ErrorBox, HealthBadge, Loading, PeriodPicker, StateBadge, StatTile } from '../components/ui.jsx';
-import { fmt, site, formatLocal, loadSeries, machines, machineById, PERIODS, periodWindow, windowArgs } from '../plant.js';
+import { fmt, site, formatLocal, loadSeries, machines, machineById, periodById, periodWindow, windowArgs } from '../plant.js';
 import useData from '../useData.js';
 
 async function loadMachine(asOf, period, id) {
@@ -34,7 +34,7 @@ function limitLines(rule) {
 export default function Machines() {
   const { id = machines()[0].id } = useParams();
   const { asOf, status, risk: riskAll, periodId, setPeriodId } = usePlant();
-  const period = PERIODS.find(p => p.id === periodId);
+  const period = periodById(periodId);
   const machine = machineById(id);
   const now = status ? status.machines.find(s => s.machine === id) : null;
   const { data: loaded, error, loading } = useData(

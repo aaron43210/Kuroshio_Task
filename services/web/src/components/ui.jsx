@@ -1,7 +1,7 @@
 // src/components/ui.jsx - small building blocks: icons, cards, tiles, badges, period picker
 
 import { useState } from 'react';
-import { PERIODS } from '../plant.js';
+import { periods } from '../plant.js';
 
 // Line icons with rounded ends, to match the rounded cards
 const ICON_PATHS = {
@@ -98,7 +98,7 @@ export function HealthBadge({ health }) {
 export function PeriodPicker({ value, onChange }) {
   return (
     <div className="seg" role="group" aria-label="Time period">
-      {PERIODS.map(p => (
+      {periods().map(p => (
         <button key={p.id} type="button" className={value === p.id ? 'on' : ''} aria-pressed={value === p.id}
           onClick={() => onChange(p.id)}>{p.label}</button>
       ))}

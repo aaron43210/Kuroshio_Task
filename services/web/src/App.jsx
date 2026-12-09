@@ -10,7 +10,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import { tool } from './api.js';
 import ChatPanel from './components/ChatPanel.jsx';
-import { loadPlant, PERIODS, site } from './plant.js';
+import { loadPlant, periodById, refreshMs, site } from './plant.js';
 import Overview from './pages/Overview.jsx';
 import Machines from './pages/Machines.jsx';
 import Alerts from './pages/Alerts.jsx';
@@ -22,17 +22,12 @@ export function usePlant() {
   return useContext(PlantContext);
 }
 
-const REFRESH_MS = 10000;            // live view: a saved batch shows within 10 s (status is never cached; < 1 ms)
-
 export default function App() {
   const [status, setStatus] = useState(null);
   const [risk, setRisk] = useState(null);
   const [plantReady, setPlantReady] = useState(false);
-  // Start period from the link (?period=day|week|month), so a view can be shared; default 7 days
-  const [periodId, setPeriodId] = useState(() => {
-    const asked = new URLSearchParams(window.location.search).get('period');
-    return PERIODS.some(p => p.id === asked) ? asked : 'week';
-  });
+  // Start period from the link (?period=<id>), so a view can be shared; checked against config once loaded
+  const [periodId, setPeriodId] = useState(() => new URLSearchParams(window.location.search).get('period'));
   const [error, setError] = useState(null);
   const [checkedAt, setCheckedAt] = useState(null);      // when this screen last fetched (browser clock)
 
@@ -52,14 +47,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // Plant facts first (machines, site, time zone); the pages need them to draw anything
+    // Plant facts and display settings first (machines, site, time zone, periods); the pages need them to draw
+    let timer = null;
     loadPlant()
       .then(() => {
+        setPeriodId(asked => periodById(asked).id);
         setPlantReady(true);
         refresh();
+        timer = setInterval(refresh, refreshMs());     // live view (config dashboard.refresh_s)
       })
       .catch(setError);
-    const timer = setInterval(refresh, REFRESH_MS);
     return () => clearInterval(timer);
   }, [refresh]);
 

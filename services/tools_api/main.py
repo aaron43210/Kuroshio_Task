@@ -37,7 +37,7 @@ from services.tools_api.tools import ToolContext, run_tool, tool_schemas
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
 logger = logging.getLogger('tools-api')
 
-_calls = collections.defaultdict(collections.deque)  # agent -> times of recent calls
+_calls = collections.defaultdict(collections.deque)  # (agent, client address) -> times of recent calls
 _calls_lock = threading.Lock()
 
 
@@ -69,8 +69,9 @@ def agent_keys():
     return keys
 
 
-def check_agent(api_key):
-    """Purpose: authenticate and rate-limit one call.
+def check_agent(api_key, client=None):
+    """Purpose: authenticate and rate-limit one call. The limit counts per key and per client address
+    (set by the gateway, not by the client), so all browsers sharing the web key do not share one budget.
     Returns: (agent name, sql allowed). Raises 401 or 429."""
     found = None
     for key, agent in agent_keys().items():
@@ -80,7 +81,7 @@ def check_agent(api_key):
         raise HTTPException(status_code=401, detail='invalid agent key')
     now = time.monotonic()
     with _calls_lock:
-        recent = _calls[found[0]]
+        recent = _calls[(found[0], client)]
         while recent and now - recent[0] > 1.0:
             recent.popleft()
         limit = get_config().settings['api']['rate_limit_per_s']
@@ -112,17 +113,29 @@ def health():
 
 
 @app.get('/tools')
-def list_tools(x_api_key: str | None = Header(default=None)):
+def list_tools(x_api_key: str | None = Header(default=None),
+        x_forwarded_for: str | None = Header(default=None)):
     """Purpose: the tool list for an agent (sql_readonly only if its key allows it)."""
-    _, allow_sql = check_agent(x_api_key)
+    _, allow_sql = check_agent(x_api_key, x_forwarded_for)
     return {'tools': tool_schemas(allow_sql)}
 
 
+@app.get('/dashboard')
+def dashboard_settings(x_api_key: str | None = Header(default=None),
+        x_forwarded_for: str | None = Header(default=None)):
+    """Purpose: the web app's display settings from config (refresh, period buttons, series point cap),
+    so none of them is fixed in the frontend code."""
+    check_agent(x_api_key, x_forwarded_for)
+    settings = get_config().settings
+    return {**settings['dashboard'], 'max_series_points': settings['router']['max_series_points']}
+
+
 @app.post('/tools/{name}')
-def call_tool(name: str, arguments: dict = Body(default={}), x_api_key: str | None = Header(default=None)):
+def call_tool(name: str, arguments: dict = Body(default={}), x_api_key: str | None = Header(default=None),
+        x_forwarded_for: str | None = Header(default=None)):
     """Purpose: run one tool. Returns its result; 400 with suggestions for a refused request;
     503 when the database is busy; 504 when a query hit its time limit."""
-    _, allow_sql = check_agent(x_api_key)
+    _, allow_sql = check_agent(x_api_key, x_forwarded_for)
     if name == 'sql_readonly' and not allow_sql:
         raise HTTPException(status_code=403, detail='sql_readonly is not enabled for this agent key')
     cfg = get_config()
@@ -158,11 +171,12 @@ def call_tool(name: str, arguments: dict = Body(default={}), x_api_key: str | No
 
 
 @app.post('/alerts/{alert_id}/ack')
-def acknowledge_alert(alert_id: int, request: AckRequest, x_api_key: str | None = Header(default=None)):
+def acknowledge_alert(alert_id: int, request: AckRequest, x_api_key: str | None = Header(default=None),
+        x_forwarded_for: str | None = Header(default=None)):
     """Purpose: mark an alert as seen and handled (a person's action, never an LLM tool: the LLM changes no data).
     Returns: the alert id with the stored acknowledgement; 404 when the alert does not exist.
     Assumption: the 'ack' role may change only acked_at, acked_by and ack_note."""
-    check_agent(x_api_key)
+    check_agent(x_api_key, x_forwarded_for)
     try:
         with db.get_pool('ack', max_size=2).connection(timeout=2.0) as conn:
             row = conn.execute('UPDATE alerts SET acked_at = now(), acked_by = %s, ack_note = %s '
@@ -206,9 +220,10 @@ def chat_metrics(result):
 
 
 @app.post('/chat')
-def post_chat(request: ChatRequest, x_api_key: str | None = Header(default=None)):
+def post_chat(request: ChatRequest, x_api_key: str | None = Header(default=None),
+        x_forwarded_for: str | None = Header(default=None)):
     """Purpose: answer one owner question with the tool loop (services/tools_api/chat.py)."""
-    _, allow_sql = check_agent(x_api_key)
+    _, allow_sql = check_agent(x_api_key, x_forwarded_for)
     try:
         result = chat.answer(get_config(), db.get_pool('reader'), db.get_pool('sandbox'), request.question,
                              [turn.model_dump() for turn in request.history], allow_sql)
@@ -220,13 +235,14 @@ def post_chat(request: ChatRequest, x_api_key: str | None = Header(default=None)
 
 
 @app.post('/chat/stream')
-def post_chat_stream(request: ChatRequest, x_api_key: str | None = Header(default=None)):
+def post_chat_stream(request: ChatRequest, x_api_key: str | None = Header(default=None),
+        x_forwarded_for: str | None = Header(default=None)):
     """Purpose: the same answer, streamed as JSON lines so the first words show while the rest is written.
     Lines: {"type": "tool", "tool", "ok"} per tool step, {"type": "delta", "text"} per piece of text,
     {"type": "reset"} when the text so far is replaced (number check rewrite), then one
     {"type": "done", ...the /chat result} or {"type": "error", "status", "detail"}.
     The text shown before 'done' is not yet checked; the 'done' answer is the checked one."""
-    _, allow_sql = check_agent(x_api_key)            # a wrong key fails here, as a plain 401 before streaming
+    _, allow_sql = check_agent(x_api_key, x_forwarded_for)            # a wrong key fails here, as a plain 401 before streaming
     events = queue.Queue()
     history = [turn.model_dump() for turn in request.history]
 
@@ -258,7 +274,8 @@ def post_chat_stream(request: ChatRequest, x_api_key: str | None = Header(defaul
 
 
 @app.get('/metrics', response_class=PlainTextResponse)
-def get_metrics(x_api_key: str | None = Header(default=None)):
+def get_metrics(x_api_key: str | None = Header(default=None),
+        x_forwarded_for: str | None = Header(default=None)):
     """Purpose: Prometheus metrics (tool calls, cache hits, chat latency, LLM tokens and errors); admin key only."""
     admin_key = os.environ.get('ADMIN_KEY', '')
     if not admin_key or x_api_key is None or not hmac.compare_digest(x_api_key, admin_key):

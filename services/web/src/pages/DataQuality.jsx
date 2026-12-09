@@ -6,7 +6,7 @@ import { tool } from '../api.js';
 import { usePlant } from '../App.jsx';
 import BarChart from '../components/BarChart.jsx';
 import { Card, ErrorBox, Loading, PeriodPicker } from '../components/ui.jsx';
-import { fmt, intervalS, machineById, machines, PERIODS, periodWindow, windowArgs } from '../plant.js';
+import { fmt, intervalS, machineById, machines, periodById, periodWindow, windowArgs } from '../plant.js';
 import useData from '../useData.js';
 
 // Plain words for each refusal reason the ingest filters use
@@ -24,7 +24,7 @@ const REASONS = {
 
 export default function DataQuality() {
   const { asOf, periodId, setPeriodId } = usePlant();
-  const period = PERIODS.find(p => p.id === periodId);
+  const period = periodById(periodId);
   const { data, error, loading } = useData(
     () => (asOf ? tool('get_data_quality', windowArgs(periodWindow(asOf, period))) : new Promise(() => {})),
     [asOf, periodId]);

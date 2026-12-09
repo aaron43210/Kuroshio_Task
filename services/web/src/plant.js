@@ -6,7 +6,7 @@
 // Also here: periods, number format, plant-time conversion, and the series loader that keeps
 // missing data as gaps (never as zero).
 
-import { tool } from './api.js';
+import { dashboardSettings, tool } from './api.js';
 
 // Categorical colour slots, in fixed order (validated set). A machine keeps its slot on every chart.
 const COLOR_SLOTS = ['var(--m1)', 'var(--m2)', 'var(--m3)', 'var(--m4)', 'var(--m5)', 'var(--m6)', 'var(--m7)', 'var(--m8)'];
@@ -15,8 +15,9 @@ const COLOR_SLOTS = ['var(--m1)', 'var(--m2)', 'var(--m3)', 'var(--m4)', 'var(--
 let PLANT = null;
 
 export async function loadPlant() {
-  const data = await tool('describe_data', {});
+  const [data, dashboard] = await Promise.all([tool('describe_data', {}), dashboardSettings()]);
   PLANT = {
+    dashboard,
     site: data.site,
     tz: data.timezone,
     intervalS: data.reading_interval_s,
@@ -44,14 +45,22 @@ export function machineById(id) {
   return PLANT.machines.find(m => m.id === id) || { id, name: id, role: '', color: 'var(--text-light)' };
 }
 
-// Period buttons: each one is a length back from the newest reading (the data's "now")
-export const PERIODS = [
-  { id: 'day', label: 'Last day', days: 1, grain: '10min' },
-  { id: 'week', label: 'Last 7 days', days: 7, grain: 'hour' },
-  { id: 'month', label: 'Last 28 days', days: 28, grain: 'hour' },
-];
+// Live refresh, in ms (config dashboard.refresh_s)
+export function refreshMs() {
+  return PLANT.dashboard.refresh_s * 1000;
+}
 
-const CHUNK_DAYS = 14;          // one request per machine per 14 days stays under the tool's 500-point cap
+// Period buttons (config dashboard.periods): each one is a length back from the newest reading (the data's "now")
+export function periods() {
+  return PLANT.dashboard.periods;
+}
+
+// The period with this id; an unknown id (old link) gives the configured default
+export function periodById(id) {
+  const all = periods();
+  return all.find(p => p.id === id) || all.find(p => p.id === PLANT.dashboard.default_period) || all[0];
+}
+
 const STEP_MS = { '10min': 600000, hour: 3600000 };
 
 // Plant time. The tools speak 'YYYY-MM-DD HH:MM' in the plant's zone (from config), so convert
@@ -128,10 +137,12 @@ export async function loadSeries(measure, machineIds, win, grain) {
   const times = [];
   for (let t = win.start; t < win.end; t += step) times.push(t);
 
+  // One request per machine per chunk: a chunk holds fewer points than the tool's cap (config router.max_series_points)
+  const chunkMs = (PLANT.dashboard.max_series_points - 1) * step;
   const requests = [];
   for (const id of machineIds) {
-    for (let from = win.start; from < win.end; from += CHUNK_DAYS * 86400000) {
-      const to = Math.min(from + CHUNK_DAYS * 86400000, win.end);
+    for (let from = win.start; from < win.end; from += chunkMs) {
+      const to = Math.min(from + chunkMs, win.end);
       const args = { measures: [measure], machines: [id], grain, ...windowArgs({ start: from, end: to }) };
       requests.push(tool('query_measures', args).then(data => ({ id, rows: data.rows, openFrom: data.provenance.open_from })));
     }

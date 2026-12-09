@@ -17,7 +17,7 @@ All numbers below were measured on this repository, on 2026-12-09, on a laptop w
 |---|---|---|
 | Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
 | Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
-| Unit and integration tests | **129 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
+| Unit and integration tests | **131 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
 | Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
 | Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
 | Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
@@ -78,7 +78,7 @@ ingest and tools-api each run in **2 copies** (`INGEST_REPLICAS`, `TOOLS_REPLICA
 - **Start-up:** copies starting together take turns on the schema set-up (a second advisory lock).
 - **Tested live:** with one tools-api copy and the leading ingest copy killed, 10 of 10 dashboard calls still
   answered and the other ingest copy took over the background jobs within a minute.
-- **Known limits:** the tool cache and the per-agent rate limit are per copy (2 copies allow up to twice the rate);
+- **Known limits:** the tool cache and the per-client rate limit are per copy (2 copies allow up to twice the rate);
   `/ingest/metrics` shows the copy that answered. Connections: 2 x (20 + 4 + 2) for tools-api plus 2 x 10 for ingest
   stay under Postgres' 100.
 - **Not covered locally: the database.** One Postgres is still one point of failure. In production it becomes a
@@ -210,7 +210,7 @@ benefit. The patterns that matter at this size are built in, in their simplest f
 | Queueing | simple | alert wording runs in the background loop, only for new abnormal alerts, with a daily token budget; meters resend and ingest is safe to resend to |
 | Circuit breaker / graceful failure | simple | the chat fails fast ("busy, try again in N s"), shows raw tool results when the AI quota runs out, and works without an LLM key; the dashboard never needs the LLM |
 | Timeouts and isolation | yes | 500 ms per tool query, 2 s for ad-hoc SQL, separate database roles and connection pools |
-| Rate limiting | yes | 20 tool calls per second per key; the gateway limits the chat |
+| Rate limiting | yes | 20 tool calls per second per key and client address (browsers sharing the web key do not share one budget); the gateway limits the chat |
 | Safe retries | yes | a resent reading is never counted twice (key = machine + time; totals recomputed, never incremented) |
 | Replication | not yet | first step for production (below) |
 | Sharding | no | not needed below hundreds of millions of rows a day |
@@ -276,7 +276,7 @@ against a real bill.
 | D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
 | D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
 | D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
-| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings, failover | **129 pass** |
+| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings, failover | **131 pass** |
 
 Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
 through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
@@ -333,7 +333,7 @@ The design does not change; the hosting and the edges do.
 | Secrets | laptop defaults in `docker-compose.yml`, overridden by `.env` | a secrets manager; every password and key from `.env.example` set per environment |
 | Access | gateway key, no logins | TLS and single sign-on at the gateway; acknowledgements tied to the signed-in person |
 | Meters | HTTP batches with per-meter keys | an edge gateway that buffers when the network drops and resends (ingest is already safe to resend to) |
-| Live view | dashboard refreshes every 10 s | server-sent events from ingest when someone needs sub-minute updates |
+| Live view | dashboard refreshes every 10 s (`dashboard.refresh_s`) | server-sent events from ingest when someone needs sub-minute updates |
 | Cache and metrics | in-process, 1 worker | Redis for the tool cache; Prometheus scraping `/metrics` with alerting on ingest gaps |
 | LLM | Groq free tier (8,000 tokens a minute, 200,000 a day); answers streamed | a paid tier or a self-hosted model behind the same OpenAI-compatible client (one setting) |
 | Quality gate | tests, lint, D5 checks run by hand | CI runs tests, lint, `check_metrics`, `check_tools` and the copilot eval on every change |
@@ -358,7 +358,8 @@ queries flat. The first changes would be the read replica and the shared cache.
 - **Free LLM tier.** About one question a minute. Alerts are found by code rules; the LLM explains only abnormal
   alerts (critical and warning), once each, as soon as they open; normal minutes make no LLM call (daily token cap). Info notices
   keep the code's template text. Rewording every alert every minute used up the daily quota the chat needs.
-- **Fresh, not pushed.** The dashboard shows "Data up to" and when it last checked; it refreshes every 10 s.
+- **Fresh, not pushed.** The dashboard shows "Data up to" and when it last checked; it refreshes every 10 s. Refresh, period buttons and the chart point cap come from
+  `config/settings.yaml` (`dashboard:`) through `GET /api/dashboard`; the frontend fixes none of them.
 
 ## Repository map
 
@@ -366,7 +367,7 @@ queries flat. The first changes would be the read replica and the shared cache.
 config/          rules and researched facts (site, tariff, thresholds, machines, LLM settings)
 sql/schema.sql   tables, views and indexes (chunk sizes, compression and retention come from settings.yaml)
 services/        gateway, web (React), ingest, tools_api, shared
-tests/           129 tests (pytest)
+tests/           131 tests (pytest)
 eval/            check_metrics, check_tools, run_eval (copilot), bench (speed), questions.yaml
 docs/            explainer, research memo and log, performance report, diagrams
 ```
