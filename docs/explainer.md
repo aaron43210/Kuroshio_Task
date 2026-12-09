@@ -49,7 +49,7 @@ Picture: [data_flow.png](data_flow.png). Database picture: [db_design.png](db_de
    tariff, CO2 at that day's emission factor.
 6. **Every minute, the alert rules run.** Thresholds come from researched standards (see the research memo).
    The AI rewrites each new alert in plain words, using only spare capacity.
-7. **When the owner opens the dashboard or asks a question**, the *tools-api* answers using 13 *tools*: small,
+7. **When the owner opens the dashboard or asks a question**, the *tools-api* answers using 14 *tools*: small,
    tested functions that read the summaries (read-only).
 8. **For a chat question**, the AI chooses which tools to call, the server runs them, and a *number check*
    makes sure every number in the answer appears in a tool result with the same unit.
@@ -114,7 +114,7 @@ side by side (*horizontal scaling*).
 |---|---|
 | Stored totals against an independent pandas calculation | 14 / 14 |
 | Every tool, every machine and period, against pandas | 1,062 / 1,062 |
-| Unit tests | 86 pass |
+| Unit tests | 93 pass |
 | AI questions with known answers, plus must-refuse questions | EVAL_LINE |
 
 ## 10. Honest limits

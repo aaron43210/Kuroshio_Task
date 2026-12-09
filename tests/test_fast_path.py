@@ -14,6 +14,8 @@ from services.tools_api.tools import PERIOD_HELP, tool_schemas
     ('Any alerts on the cooling pump last week?',
      ('get_alerts', {'period': 'last_week', 'machine': ['cooling_pump']})),
     ('Which machine should I worry about?', ('rank_machine_risk', {})),
+    ('Give me the monthly report for last month', ('get_report', {'period': 'last_month'})),
+    ('Summary of the chiller this year', ('get_report', {'period': 'this_year', 'machines': ['chiller']})),
 ])
 def test_plain_questions_are_routed(cfg, question, expected):
     assert intent.route(cfg, question) == expected

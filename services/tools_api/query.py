@@ -261,7 +261,8 @@ def plan_router(cfg, start, end):
     start = ceil_bucket(start, cfg.bucket_s)
     end = floor_bucket(end, cfg.bucket_s)
     if start >= end:
-        raise QueryError('range shorter than one 10-minute piece')
+        raise QueryError('range shorter than one 10-minute piece',
+                         ['for a rolling window use query_measures with energy_kwh or p_total (read from raw readings)'])
     first_day = local_day(start, cfg.tz)
     if day_start(first_day, cfg.tz) < start:
         first_day = first_day + datetime.timedelta(days=1)
@@ -376,7 +377,17 @@ def query(conn, cfg, ctx, measures, machines=None, start=None, end=None, period=
     # Step 2: choose the source
     needs_raw = grain == 'raw' or agg == 'p95' or 'state' in group_by or filters.get('state') \
         or filters.get('exclude_flagged')
-    if needs_raw:
+    # A rolling window ("last 10 minutes" at 11:03 = 10:53-11:03) is not a clock-aligned piece: read raw readings
+    off_grid = floor_bucket(rng['start'], cfg.bucket_s) != rng['start'] or floor_bucket(rng['end'], cfg.bucket_s) != rng['end']
+    span_machine_days = (rng['end'] - rng['start']).total_seconds() / 86400.0 * len(machine_ids)
+    rolling = grain == 'total' and off_grid and span_machine_days <= cfg.settings['router']['raw_max_machine_days'] \
+        and all(n in RAW_SUMMABLE or 'raw' in cfg.catalog['measures'][n] for n in names)
+    if rolling:
+        rng['notes'].append('rolling window from raw readings: ' + fmt_local(rng['start'], cfg.tz) + ' to ' +
+                            fmt_local(rng['end'], cfg.tz) + ' (not 10-minute pieces); expected ' +
+                            str(round((rng['end'] - rng['start']).total_seconds() / cfg.interval_s)) +
+                            ' readings per machine')
+    if needs_raw or rolling:
         return raw_query(conn, cfg, ctx, names, machine_ids, rng, grain, group_by, agg, filters, started, sample)
     if grain in ('10min', 'hour') or 'hour_of_day' in group_by or 'shift' in group_by:
         source = '10min'
@@ -585,12 +596,16 @@ def raw_period_key(cfg, grain, ts):
     return day.replace(day=1).isoformat()
 
 
+# Summary measures the raw path can still compute: energy = each reading's kW x its 40 s (always summed)
+RAW_SUMMABLE = {'energy_kwh'}
+
+
 def raw_query(conn, cfg, ctx, names, machine_ids, rng, grain, group_by, agg, filters, started, sample=True):
     """Purpose: the raw path - single readings, or statistics computed from them.
     Assumption: raw averages are plain means of 40-second readings (each stands for 40 s);
                 frozen readings are always left out."""
     for name in names:
-        if 'raw' not in cfg.catalog['measures'][name]:
+        if 'raw' not in cfg.catalog['measures'][name] and name not in RAW_SUMMABLE:
             raise QueryError(name + ' is a summary measure (no single-reading value); use grain day, hour or total',
                              ['energy over time: grain "hour" or "day"'])
     span_days = (rng['end'] - rng['start']).total_seconds() / 86400.0
@@ -625,7 +640,10 @@ def raw_query(conn, cfg, ctx, names, machine_ids, rng, grain, group_by, agg, fil
                     key.append(reading['ts'].astimezone(cfg.tz).isoweekday())
             values = {}
             for name in names:
-                values[name] = maths.derive(reading, cfg.catalog['measures'][name]['raw'])
+                if name == 'energy_kwh':
+                    values[name] = maths.derive(reading, 'p_total') * cfg.interval_s / 3600.0
+                else:
+                    values[name] = maths.derive(reading, cfg.catalog['measures'][name]['raw'])
             if grain == 'raw':
                 values['qflags'] = reading['qflags']
             groups.setdefault(tuple(key), []).append(values)
@@ -651,7 +669,7 @@ def raw_query(conn, cfg, ctx, names, machine_ids, rng, grain, group_by, agg, fil
             elif name == 'state':
                 row[name] = None
             else:
-                row[name] = round_value(aggregate(values, agg))
+                row[name] = round_value(aggregate(values, 'sum' if name in RAW_SUMMABLE else agg))
         if grain == 'raw':
             row['flags'] = [label for bit, label in maths.FLAG_NAMES.items() if items[0]['qflags'] & bit]
         else:

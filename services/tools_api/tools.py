@@ -569,6 +569,84 @@ def compare_periods(ctx, measures, a_start=None, a_end=None, a_period=None, b_st
                      result_b['provenance']['notes']}
 
 
+def get_report(ctx, start=None, end=None, period=None, machines=None):
+    """Purpose: a whole report in one call (month, year or any period): totals, per machine, per month,
+    change against the period just before (same length), alerts, data coverage, the best saving and ONE action.
+    Built only from the other tools, so its numbers always match the dashboard and the other answers.
+    Assumption: a period longer than the data is cut to the data (with a note); it is never scaled up to a year."""
+    cfg = ctx.cfg
+    rng = resolve_range(cfg, ctx.data, start, end, period)
+    span = (rng['start'].isoformat(), rng['end'].isoformat())
+    cost = get_energy_cost(ctx, machines, *span)
+    total = cost['plant_total']
+    rows = cost['rows'] if isinstance(cost['rows'], list) else cost['rows']['sample']
+    coverage = [r['coverage_pct'] for r in rows if r.get('coverage_pct') is not None]
+    report = {'range_used': cost['provenance']['range_used'], 'so_far': rng['so_far'],
+              'totals': {'energy_kwh': total['energy_kwh'], 'cost_aed': total['cost_aed'],
+                         'idle_cost_aed': total['idle_cost_aed'],
+                         'idle_share_of_energy_pct': total.get('idle_share_of_energy_pct'),
+                         'co2_kg': total['co2_kg'], 'missing_h': total['missing_h'],
+                         'data_coverage_pct': round(sum(coverage) / len(coverage), 1) if coverage else None},
+              'per_machine': [{'machine': r['machine'], 'energy_kwh': r.get('energy_kwh'), 'cost_aed': r.get('cost_aed'),
+                               'idle_cost_aed': r.get('idle_cost_aed'), 'coverage_pct': r.get('coverage_pct')} for r in rows],
+              'notes': rng['notes'] + cost['notes']}
+
+    # Per month when the period spans more than one month (a yearly report reads as up to 12 lines)
+    first_month = local_day(rng['start'], cfg.tz).replace(day=1)
+    last_month = local_day(rng['end'] - datetime.timedelta(microseconds=1), cfg.tz).replace(day=1)
+    if first_month != last_month:
+        monthly = get_energy_cost(ctx, machines, *span, group_by='month')
+        months = {}
+        for row in monthly['rows'] if isinstance(monthly['rows'], list) else monthly['rows']['sample']:
+            month = months.setdefault(row['period'], {'month': row['period'], 'energy_kwh': 0.0, 'cost_aed': 0.0,
+                                                      'idle_cost_aed': 0.0})
+            for key in ('energy_kwh', 'cost_aed', 'idle_cost_aed'):
+                month[key] = round(month[key] + (row.get(key) or 0.0), 2)
+        report['per_month'] = [months[k] for k in sorted(months)]
+
+    # Change against the period just before, same length (like for like); none if there is no data before
+    length = rng['end'] - rng['start']
+    before = (rng['start'] - length, rng['start'])
+    if before[1] <= ctx.data['first_ts']:
+        report['vs_previous'] = None
+        report['notes'].append('no data before ' + fmt_local(rng['start'], cfg.tz) + ': no comparison possible')
+    else:
+        prev = get_energy_cost(ctx, machines, before[0].isoformat(), before[1].isoformat())
+        prev_total = prev['plant_total']
+        change = {}
+        for key in ('energy_kwh', 'cost_aed', 'idle_cost_aed'):
+            if prev_total[key]:
+                change[key + '_change_pct'] = round(100.0 * (total[key] - prev_total[key]) / prev_total[key], 1)
+        report['vs_previous'] = {'range_used': prev['provenance']['range_used'], 'cost_aed': prev_total['cost_aed'],
+                                 'energy_kwh': prev_total['energy_kwh'], **change}
+        report['notes'].extend(n for n in prev['provenance']['notes'] if n.startswith('data starts'))
+
+    alerts = get_alerts(ctx, None, None, None, *span)
+    wanted = set(resolve_machines(cfg, machines))
+    serious = [a for a in alerts['alerts'] if a['severity'] in ('critical', 'warning') and a['machine'] in wanted]
+    report['alerts'] = {'critical': sum(1 for a in serious if a['severity'] == 'critical'),
+                        'warning': sum(1 for a in serious if a['severity'] == 'warning'),
+                        'not_handled': sum(1 for a in serious if not a['acknowledged']),
+                        'top': [{'machine': a['machine'], 'rule': a['rule'], 'severity': a['severity'],
+                                 'from': a['from']} for a in serious[:3]]}
+
+    savings = estimate_savings(ctx, None, machines, *span)
+    best = max(savings['rows'], key=lambda r: r['annualised_aed']) if savings['rows'] else None
+    report['savings'] = {'rule': savings['rule'],
+                         'annualised_aed': round(sum(r['annualised_aed'] for r in savings['rows']), 2),
+                         'best_machine': best['machine'] if best else None,
+                         'best_annualised_aed': best['annualised_aed'] if best else None}
+
+    # ONE action first, the same rule as the morning digest: a machine that needs attention, else the best saving
+    worst = rank_machine_risk(ctx)['ranking'][0]
+    if worst['health'] in ('critical', 'warning'):
+        report['action'] = {'machine': worst['machine'], 'health': worst['health'], 'why': worst['reasons'][0]}
+    elif best:
+        report['action'] = {'machine': best['machine'], 'saving_annualised_aed': best['annualised_aed'],
+                            'why': 'switch it off when idle (' + savings['rule'] + ')'}
+    return report
+
+
 # Layer 3: flexible tools
 
 def query_measures(ctx, measures, machines=None, start=None, end=None, period=None, grain='total', group_by=None,
@@ -695,6 +773,10 @@ TOOLS = [
      'What-if: kWh, AED and kg CO2 saved by switching idle machines off after N minutes, for the period and '
      'annualised. ' + PERIOD_HELP,
      dict(RANGE_PROPS, machines=MACHINES_PROP, switch_off_after_min={'type': 'integer'})),
+    ('get_report', get_report, 2,
+     'A whole report in one call (monthly, yearly or any period): totals, per machine, per month, change vs the '
+     'period just before, alerts, data coverage, best saving and one action. ' + PERIOD_HELP,
+     dict(RANGE_PROPS, machines=MACHINES_PROP)),
     ('compare_periods', compare_periods, 2,
      'Compare measures between period A (newer) and period B: both values, difference (A-B) and change %. '
      'Each period by start/end or a named period.',

@@ -71,6 +71,8 @@ export default function Overview() {
                 </div>
                 <div className="machine-kw">{fmt(s.p_total_kw, 1)}<span className="stat-unit">kW in use now</span></div>
                 <div className="meter" title={fmt(pct) + ' % of its rated power'}><div style={{ width: pct + '%' }} /></div>
+                <div className="machine-foot"><span>Last reading {s.last_reading.slice(11)}
+                  {s.minutes_since_reading >= 1 && ' (' + fmt(s.minutes_since_reading) + ' min ago)'}</span></div>
                 {row && (
                   <div className="machine-foot">
                     <span>Idle waste</span>

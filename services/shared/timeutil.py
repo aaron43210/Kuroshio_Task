@@ -7,8 +7,8 @@ import datetime
 
 UTC = datetime.UTC
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=UTC)
-PERIOD_NAMES = ['today', 'yesterday', 'this_week', 'last_week', 'this_month', 'last_month',
-                'last_7_days', 'last_30_days', 'all']
+PERIOD_NAMES = ['last_10_minutes', 'last_hour', 'today', 'yesterday', 'this_week', 'last_week', 'this_month',
+                'last_month', 'this_year', 'last_year', 'last_7_days', 'last_30_days', 'all']
 
 
 def parse_ts(text):
@@ -90,6 +90,11 @@ def resolve_period(name, clock, tz, first_ts=None):
     Assumption: relative periods count from the newest reading, not the wall clock (PRD 9.7).
                 Weeks start on Monday."""
     today = local_day(clock, tz)
+    # Rolling windows end at the newest reading: computed from raw readings, not from clock-aligned pieces
+    if name == 'last_10_minutes':
+        return clock - datetime.timedelta(minutes=10), clock, False
+    if name == 'last_hour':
+        return clock - datetime.timedelta(hours=1), clock, False
     if name == 'today':
         return day_start(today, tz), clock, True
     if name == 'yesterday':
@@ -106,6 +111,11 @@ def resolve_period(name, clock, tz, first_ts=None):
         first_this = today.replace(day=1)
         first_last = (first_this - datetime.timedelta(days=1)).replace(day=1)
         return day_start(first_last, tz), day_start(first_this, tz), False
+    if name == 'this_year':
+        return day_start(today.replace(month=1, day=1), tz), clock, True
+    if name == 'last_year':
+        first_this = today.replace(month=1, day=1)
+        return day_start(first_this.replace(year=first_this.year - 1), tz), day_start(first_this, tz), False
     if name == 'last_7_days':
         return day_start(today - datetime.timedelta(days=7), tz), day_start(today, tz), False
     if name == 'last_30_days':

@@ -191,7 +191,7 @@ export default function LineChart({ times, series, unit, height = 280, limits = 
       {openIdx >= 0 && (
         <div className="chart-note">
           <span className="key"><span className="gap-key" style={{ background: 'var(--accent-light)' }} /> Green area at the end:
-            still filling in. These newest minutes are not final yet and will change as readings arrive.</span>
+            so far. The newest 10 minutes are not finished yet and will change as readings arrive.</span>
         </div>
       )}
       {gaps.length > 0 && (

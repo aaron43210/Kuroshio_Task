@@ -22,7 +22,7 @@ export function usePlant() {
   return useContext(PlantContext);
 }
 
-const REFRESH_MS = 60000;            // status refresh: the meters send every 40 s
+const REFRESH_MS = 10000;            // live view: a saved batch shows within 10 s (status is never cached; < 1 ms)
 
 export default function App() {
   const [status, setStatus] = useState(null);
@@ -85,7 +85,7 @@ export default function App() {
             </nav>
             <div className="fresh" role="status">
               {status ? <>Live data up to <strong>{status.as_of.slice(11, 16)}</strong></> : 'Connecting...'}
-              {checkedAt && <span className="muted"> · checked {checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+              {checkedAt && <span className="muted"> · checked {checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>}
               {error && status && <div className="stale">Could not refresh: showing older data, retrying</div>}
             </div>
           </header>

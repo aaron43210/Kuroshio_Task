@@ -1,14 +1,15 @@
 # Tool Result Cache (the dashboard and the chat ask the same questions many times a minute)
 #
 # A result is kept for api.tool_cache_s seconds (shorter than the 40-second meter interval, so a cached answer
-# is never more than one reading behind). sql_readonly is never cached: it is ad hoc by nature.
+# is never more than one reading behind). sql_readonly is never cached: it is ad hoc by nature; get_plant_status
+# is never cached: it is the live view and costs under 1 ms.
 
 import json
 import threading
 import time
 from collections import OrderedDict
 
-NEVER_CACHED = {'sql_readonly'}
+NEVER_CACHED = {'sql_readonly', 'get_plant_status'}   # status is the live view: always the newest saved batch
 MAX_ENTRIES = 256                       # about 256 recent (tool, arguments) pairs; the oldest is dropped first
 
 entries = OrderedDict()                 # key -> (stored_at, result)

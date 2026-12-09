@@ -56,6 +56,8 @@ Rules:
    tells you to state a value (e.g. "say X used 0 kWh"), call the tool now and write the real value; do not only
    offer to look it up.
 8. Be short: the answer first, then 1-3 lines of supporting facts and the period.
+9. For a report or summary (monthly, yearly, any period) call get_report once. If the data covers less than the
+   period asked, say which dates it covers; never scale a short period up to a month or a year.
 """
 
 

@@ -76,7 +76,7 @@ export default function Machines() {
 
       <div className="stats-row">
         <StatTile icon="energy" label="Power now" value={now ? fmt(now.p_total_kw, 1) : '-'} unit="kW"
-          hint={pct === null ? '' : fmt(pct) + ' % of its ' + fmt(machine.ratedKw) + ' kW maximum'} />
+          hint={now ? 'Reading at ' + now.last_reading.slice(11) + (pct === null ? '' : ' · ' + fmt(pct) + ' % of its ' + fmt(machine.ratedKw) + ' kW max') : ''} />
         <StatTile icon="money" label="Electricity cost" value={total ? fmt(total.cost_aed) : '-'} unit={site().currency}
           hint={total ? fmt(total.energy_kwh) + ' kWh used' : ''} />
         <StatTile icon="idle" label="Wasted while idle" value={total ? fmt(total.idle_cost_aed) : '-'} unit={site().currency}
