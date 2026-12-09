@@ -201,10 +201,11 @@ def chat_error(error):
         wait = re.search(r'try again in ([0-9hms.]+)', str(error))
         logger.warning('LLM rate limit: %s', error)
         metrics.count('llm_errors_total', kind='rate_limited')
-        return 429, ('The AI provider\'s usage limit is reached for model ' +
-                     os.environ.get(get_config().settings['llm']['model_env'], '') +
+        llm_cfg = get_config().settings['llm']
+        models = [os.environ.get(llm_cfg['model_env'], ''), os.environ.get(llm_cfg['fast_model_env'], '')]
+        return 429, ('The AI provider\'s usage limit is reached for ' + ' and '.join(m for m in models if m) +
                      ('. Try again in ' + wait.group(1).rstrip('.') if wait else '') +
-                     ', or set LLM_MODEL to another model in .env. The dashboard still works.')
+                     '. The dashboard still works.')
     # The LLM provider failed after the SDK's retries (bad key, outage): say so plainly
     logger.warning('LLM provider error: %s', error)
     metrics.count('llm_errors_total', kind=type(error).__name__)

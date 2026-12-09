@@ -108,6 +108,7 @@ def test_only_core_tools_are_sent_until_more_tools_is_called(cfg, pools, monkeyp
 
 def test_busy_provider_after_tools_returns_the_tool_results(cfg, pools, monkeypatch):
     first = reply(tool_calls=[tool_call('c1', 'get_alerts', {})])
+    monkeypatch.delenv('LLM_FAST_MODEL', raising=False)         # no second model: show the tool results
     result, _ = run(cfg, pools, monkeypatch, [first, rate_limit()])
     assert result['number_check'] == 'tool_results'
     assert 'The AI is busy' in result['answer'] and 'try again in 6m59.9s' in result['answer']
@@ -116,8 +117,34 @@ def test_busy_provider_after_tools_returns_the_tool_results(cfg, pools, monkeypa
 
 def test_busy_provider_before_any_tool_still_raises(cfg, pools, monkeypatch):
     import openai
+    monkeypatch.delenv('LLM_FAST_MODEL', raising=False)
     with pytest.raises(openai.RateLimitError):
         run(cfg, pools, monkeypatch, [rate_limit()])
+
+
+def test_used_up_model_hands_the_question_to_the_second_model(cfg, pools, monkeypatch):
+    # Groq counts the quota per model: the second model (LLM_FAST_MODEL) finishes the same question
+    monkeypatch.setenv('LLM_FAST_MODEL', 'second-model')
+    client = FakeClient([rate_limit(), reply(tool_calls=[tool_call('c1', 'get_alerts', {})]), reply('Done.')])
+    models = []
+    original = client.create
+
+    def create(**request):
+        models.append(request['model'])
+        return original(**request)
+
+    client.chat.completions.create = create
+    monkeypatch.setattr(llm, 'get_client', lambda cfg, max_retries=None: (client, 'fake-model'))
+    result = chat.answer(cfg, pools[0], pools[1], 'How many alerts are there?')
+    assert models == ['fake-model', 'second-model', 'second-model']
+    assert result['model'] == 'second-model' and result['answer'] == 'Done.'
+
+
+def test_both_models_used_up_still_raises(cfg, pools, monkeypatch):
+    import openai
+    monkeypatch.setenv('LLM_FAST_MODEL', 'second-model')
+    with pytest.raises(openai.RateLimitError):
+        run(cfg, pools, monkeypatch, [rate_limit(), rate_limit()])
 
 
 def test_plain_question_takes_the_fast_path_with_one_call_and_no_tool_list(cfg, pools, monkeypatch):

@@ -397,6 +397,12 @@ def answer(cfg, reader_pool, sandbox_pool, question, history=None, allow_sql=Tru
                 continue
             raise
         except openai.RateLimitError as error:
+            # Groq counts the quota per model: when this model is used up, the second model finishes the question
+            fallback = os.environ.get(cfg.settings['llm']['fast_model_env'])
+            if fallback and fallback != model:
+                logger.warning('LLM quota used up for %s, switching to %s: %s', model, fallback, error)
+                model = fallback
+                continue
             if not any(entry['ok'] and entry['tool'] != MORE_TOOLS for entry in trace):
                 raise                                  # nothing fetched yet: the caller answers 429 with the wait
             final_text = tool_results_text(trace, error)
