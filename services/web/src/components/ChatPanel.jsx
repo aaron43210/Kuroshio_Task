@@ -204,17 +204,41 @@ function Trace({ tools, check }) {
   );
 }
 
-// Light formatting of the answer: **bold** and "- " list lines; everything else is plain text (no HTML injection)
+// Light formatting of the answer: **bold**, "- " list lines and Markdown tables (drawn as a real table);
+// everything else is plain text (no HTML injection)
+function inline(text) {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((p, j) => (
+    p.startsWith('**') && p.endsWith('**') ? <strong key={j}>{p.slice(2, -2)}</strong> : <span key={j}>{p}</span>));
+}
+
+function cells(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+}
+
 function RichText({ text }) {
-  return (
-    <>
-      {text.split('\n').map((line, k) => {
-        const isItem = /^\s*[-*]\s+/.test(line);
-        const body = isItem ? line.replace(/^\s*[-*]\s+/, '') : line;
-        const parts = body.split(/(\*\*[^*]+\*\*)/g).map((p, j) => (
-          p.startsWith('**') && p.endsWith('**') ? <strong key={j}>{p.slice(2, -2)}</strong> : <span key={j}>{p}</span>));
-        return <div key={k} style={isItem ? { paddingLeft: 12, textIndent: -10 } : undefined}>{isItem ? '- ' : ''}{parts}{line === '' ? ' ' : ''}</div>;
-      })}
-    </>
-  );
+  const lines = text.split('\n');
+  const out = [];
+  for (let k = 0; k < lines.length; k++) {
+    const line = lines[k];
+    // A table: a "| a | b |" line followed by a "|---|---|" line, then its rows
+    if (/^\s*\|.*\|\s*$/.test(line) && k + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[k + 1])) {
+      const head = cells(line);
+      const rows = [];
+      k += 2;
+      while (k < lines.length && /^\s*\|.*\|\s*$/.test(lines[k])) rows.push(cells(lines[k++]));
+      k--;
+      out.push(
+        <div key={'t' + k} className="chat-table-wrap">
+          <table className="chat-table">
+            <thead><tr>{head.map((h, j) => <th key={j}>{inline(h)}</th>)}</tr></thead>
+            <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{inline(c)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>);
+      continue;
+    }
+    const isItem = /^\s*[-*]\s+/.test(line);
+    const body = isItem ? line.replace(/^\s*[-*]\s+/, '') : line;
+    out.push(<div key={k} style={isItem ? { paddingLeft: 12, textIndent: -10 } : undefined}>{isItem ? '- ' : ''}{inline(body)}{line === '' ? ' ' : ''}</div>);
+  }
+  return <>{out}</>;
 }

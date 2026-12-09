@@ -1227,3 +1227,9 @@ details.more .card {
     grid-template-columns: 1fr;
   }
 }
+
+/* Tables inside chat answers: scroll sideways in the narrow panel instead of wrapping */
+.chat-table-wrap { overflow-x: auto; margin: 6px 0; }
+.chat-table { border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+.chat-table th, .chat-table td { padding: 4px 8px; border-bottom: 1px solid var(--border, #e5e5e5); text-align: left; }
+.chat-table th { font-weight: 600; }
