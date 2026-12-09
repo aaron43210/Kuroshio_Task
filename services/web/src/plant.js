@@ -133,13 +133,16 @@ export async function loadSeries(measure, machineIds, win, grain) {
     for (let from = win.start; from < win.end; from += CHUNK_DAYS * 86400000) {
       const to = Math.min(from + CHUNK_DAYS * 86400000, win.end);
       const args = { measures: [measure], machines: [id], grain, ...windowArgs({ start: from, end: to }) };
-      requests.push(tool('query_measures', args).then(data => ({ id, rows: data.rows })));
+      requests.push(tool('query_measures', args).then(data => ({ id, rows: data.rows, openFrom: data.provenance.open_from })));
     }
   }
   const results = await Promise.all(requests);
 
   const series = {};
   for (const id of machineIds) series[id] = new Array(times.length).fill(null);
+  // The newest 10-minute piece may still be filling in: from here values are "so far" (server decides)
+  const open = results.map(r => r.openFrom).find(Boolean);
+  const openFrom = open ? parseLocal(open) : null;
   for (const { id, rows } of results) {
     const list = Array.isArray(rows) ? rows : rows.sample;   // never sampled at this size, but be safe
     for (const row of list) {
@@ -147,5 +150,5 @@ export async function loadSeries(measure, machineIds, win, grain) {
       if (k >= 0 && k < times.length && row[measure] !== null) series[id][k] = row[measure];
     }
   }
-  return { times, series };
+  return { times, series, openFrom };
 }

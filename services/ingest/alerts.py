@@ -27,7 +27,7 @@ import openai
 
 from services.shared import llm
 from services.shared.config import get_config
-from services.shared.timeutil import UTC, fmt_local, local_day
+from services.shared.timeutil import UTC, fmt_local, local_day, open_from
 
 logger = logging.getLogger(__name__)
 # Background explanations wait until this monotonic time so the chat keeps its LLM quota (see llm.background_pause_s)
@@ -375,9 +375,13 @@ def run_rules(conn, cfg, start, end, clock):
 
         # Steps 2-3: episodes per machine
         episodes = []
+        # Electrical rules judge final pieces only: a half-filled piece could fake a low average
+        # (sensor rules below already scale coverage to the clock, so they see every piece)
+        final_before = open_from(clock, cfg.bucket_s, cfg.final_grace_s) if clock is not None else None
         for machine_id in cfg.machine_ids():
             pieces = pieces_by_machine.get(machine_id, [])
-            episodes.extend(electrical_episodes(cfg, machine_id, pieces, day_rates))
+            final = [p for p in pieces if final_before is None or p['bucket_start'] < final_before]
+            episodes.extend(electrical_episodes(cfg, machine_id, final, day_rates))
             episodes.extend(sensor_episodes(cfg, machine_id, pieces, gaps_by_machine.get(machine_id, []),
                                             last_seen.get(machine_id), clock))
 

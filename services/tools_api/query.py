@@ -23,7 +23,16 @@ import time
 
 from services.shared import maths
 from services.shared.db import AGG_COLUMNS
-from services.shared.timeutil import ceil_bucket, day_start, floor_bucket, fmt_local, local_day, parse_user_time, resolve_period
+from services.shared.timeutil import (
+    ceil_bucket,
+    day_start,
+    floor_bucket,
+    fmt_local,
+    local_day,
+    open_from,
+    parse_user_time,
+    resolve_period,
+)
 
 GRAINS = ['raw', '10min', 'hour', 'day', 'week', 'month', 'total']
 GROUP_BYS = ['machine', 'hour_of_day', 'weekday', 'shift', 'state']
@@ -112,7 +121,8 @@ def resolve_range(cfg, ctx, start=None, end=None, period=None):
     """Purpose: exact [start, end) for a request, clipped to the stored data.
     Arguments: start/end - ISO text (local time if no zone; a date as end includes that day);
                period - a named period ('last_month', ...) used when start is not given.
-    Returns: dict start, end (aware UTC), so_far (bool), notes (list of text).
+    Returns: dict start, end (aware UTC), so_far (bool), open_from (local text or None), notes (list of text).
+             open_from: the newest 10-minute piece is still filling in from that time (not final yet).
     Raises: QueryError for start >= end, a range in the future, or before the data."""
     if ctx['clock'] is None:
         raise QueryError('no data has been received yet')
@@ -143,7 +153,13 @@ def resolve_range(cfg, ctx, start=None, end=None, period=None):
     if start_ts < ctx['first_ts']:
         start_ts = ctx['first_ts']
         notes.append('data starts ' + fmt_local(start_ts, cfg.tz))
-    return {'start': start_ts, 'end': end_ts, 'so_far': so_far, 'notes': notes}
+    open_ts = open_from(ctx['clock'], cfg.bucket_s, cfg.final_grace_s)
+    open_text = None
+    if end_ts > open_ts:
+        so_far = True
+        open_text = fmt_local(open_ts, cfg.tz)
+        notes.append('values from ' + open_text + ' are still filling in (newest 10-minute piece not final yet)')
+    return {'start': start_ts, 'end': end_ts, 'so_far': so_far, 'open_from': open_text, 'notes': notes}
 
 
 # Step 3 helpers: SQL pieces
@@ -479,8 +495,8 @@ def build_provenance(conn, cfg, ctx, tables, rows_read, used, machine_ids, rng, 
         stuck = stuck + (item.get('stuck_total') or 0)
     return {'source': source, 'tables': tables, 'rows_read': rows_read,
             'range_used': [fmt_local(used[0], cfg.tz), fmt_local(used[1], cfg.tz)],
-            'timezone': cfg.settings['timezone'], 'so_far': rng['so_far'], 'notes': rng['notes'],
-            'tariff_ids': sorted({v['tariff_id'] for v in versions if v['tariff_id']}),
+            'timezone': cfg.settings['timezone'], 'so_far': rng['so_far'], 'open_from': rng['open_from'],
+            'notes': rng['notes'], 'tariff_ids': sorted({v['tariff_id'] for v in versions if v['tariff_id']}),
             'emission_factor_ids': sorted({v['ef_id'] for v in versions if v['ef_id']}),
             'rules_versions': sorted({v['rules_version'] for v in versions if v['rules_version']}),
             'data_as_of': fmt_local(ctx['newest_ts'], cfg.tz), 'flagged_readings': flagged,
@@ -650,8 +666,8 @@ def raw_query(conn, cfg, ctx, names, machine_ids, rng, grain, group_by, agg, fil
         notes.append('no readings in this range: the meter sent nothing (missing data, not zero)')
     provenance = {'source': 'raw', 'tables': ['readings'], 'rows_read': rows_read,
                   'range_used': [fmt_local(rng['start'], cfg.tz), fmt_local(rng['end'], cfg.tz)],
-                  'timezone': cfg.settings['timezone'], 'so_far': rng['so_far'], 'notes': notes,
-                  'aggregation': agg if grain != 'raw' else None,
+                  'timezone': cfg.settings['timezone'], 'so_far': rng['so_far'], 'open_from': rng['open_from'],
+                  'notes': notes, 'aggregation': agg if grain != 'raw' else None,
                   'data_as_of': fmt_local(ctx['newest_ts'], cfg.tz),
                   'query_ms': round((time.perf_counter() - started) * 1000.0, 1)}
     return {'rows': limit_rows(cfg, rows) if sample else rows, 'units': units, 'provenance': provenance}

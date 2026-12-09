@@ -49,6 +49,12 @@ def floor_bucket(ts, bucket_s):
     return EPOCH + datetime.timedelta(seconds=seconds - seconds % bucket_s)
 
 
+def open_from(clock, bucket_s, grace_s):
+    """Purpose: start of the first piece that is not final yet at clock.
+    A piece is final once start + bucket_s + grace_s <= clock; later readings may still change the newer ones."""
+    return floor_bucket(clock - datetime.timedelta(seconds=grace_s), bucket_s)
+
+
 def ceil_bucket(ts, bucket_s):
     """Purpose: ts rounded UP to the 10-minute grid (unchanged if already on it)."""
     start = floor_bucket(ts, bucket_s)

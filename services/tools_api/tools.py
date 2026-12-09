@@ -532,9 +532,21 @@ def estimate_savings(ctx, switch_off_after_min=None, machines=None, start=None, 
 def compare_periods(ctx, measures, a_start=None, a_end=None, a_period=None, b_start=None, b_end=None, b_period=None,
                     machines=None, agg='avg'):
     """Purpose: the same measures over two periods, with difference and change in %.
-    Period A is the newer one by convention ('this week vs last week': A = this week)."""
-    result_a = query(ctx.conn, ctx.cfg, ctx.data, measures, machines, a_start, a_end, a_period, 'total', agg=agg)
-    result_b = query(ctx.conn, ctx.cfg, ctx.data, measures, machines, b_start, b_end, b_period, 'total', agg=agg)
+    Period A is the newer one by convention ('this week vs last week': A = this week).
+    Like for like: when A is not finished (so far) and B is, B is cut to A's length, so a half week
+    is never compared with a whole one."""
+    rng_a = resolve_range(ctx.cfg, ctx.data, a_start, a_end, a_period)
+    rng_b = resolve_range(ctx.cfg, ctx.data, b_start, b_end, b_period)
+    like_note = []
+    length_a = rng_a['end'] - rng_a['start']
+    if rng_a['so_far'] and not rng_b['so_far'] and rng_b['end'] - rng_b['start'] > length_a:
+        rng_b['end'] = rng_b['start'] + length_a
+        like_note = ['B cut to the same length as A (' + fmt_local(rng_b['start'], ctx.cfg.tz) + ' to ' +
+                     fmt_local(rng_b['end'], ctx.cfg.tz) + ') because A is not finished: like for like']
+    result_a = query(ctx.conn, ctx.cfg, ctx.data, measures, machines, rng_a['start'].isoformat(),
+                     rng_a['end'].isoformat(), None, 'total', agg=agg)
+    result_b = query(ctx.conn, ctx.cfg, ctx.data, measures, machines, rng_b['start'].isoformat(),
+                     rng_b['end'].isoformat(), None, 'total', agg=agg)
     rows_b = {}
     for row in result_b['rows']:
         rows_b[row['machine']] = row
@@ -553,7 +565,7 @@ def compare_periods(ctx, measures, a_start=None, a_end=None, a_period=None, b_st
         rows.append(row)
     return {'rows': rows, 'units': result_a['units'],
             'period_a': result_a['provenance']['range_used'], 'period_b': result_b['provenance']['range_used'],
-            'notes': ['difference = A - B; change % relative to B'] + result_a['provenance']['notes'] +
+            'notes': ['difference = A - B; change % relative to B'] + like_note + result_a['provenance']['notes'] +
                      result_b['provenance']['notes']}
 
 

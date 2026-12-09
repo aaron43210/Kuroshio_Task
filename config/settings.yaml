@@ -5,6 +5,7 @@
 timezone: Asia/Dubai            # owner's "day" starts at midnight UAE time (UTC+4, no daylight saving)
 reading_interval_s: 40          # Kuroshio meter interval (task brief)
 bucket_s: 600                   # 10-minute summary piece = 15 readings
+final_grace_s: 80               # a piece is final once it ended this long ago (2 late readings); before that its values are "so far"
 
 filters:                        # chapter 7 of the PRD (changes apply to new batches only)
   max_batch_rows: 5000          # larger batches get HTTP 413; the sender splits them

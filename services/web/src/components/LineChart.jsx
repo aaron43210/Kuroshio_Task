@@ -12,7 +12,7 @@ import { dayLabel, fmt, formatLocal, localHourMinute } from '../plant.js';
 
 const PAD = { top: 26, right: 16, bottom: 28, left: 48 };
 
-export default function LineChart({ times, series, unit, height = 280, limits = [], decimals = 1, shadeGaps = true, breakNote }) {
+export default function LineChart({ times, series, unit, height = 280, limits = [], decimals = 1, shadeGaps = true, breakNote, openFrom = null }) {
   const [ref, width] = useWidth();
   const [hidden, setHidden] = useState({});
   const [hover, setHover] = useState(null);
@@ -34,6 +34,9 @@ export default function LineChart({ times, series, unit, height = 280, limits = 
   const top = ticks[ticks.length - 1];
   const x = i => PAD.left + (n <= 1 ? 0 : (i / (n - 1)) * innerW);
   const y = v => PAD.top + innerH - (v / top) * innerH;
+
+  // First point whose period still contains the open (not final) piece; -1 = everything is final
+  const openIdx = openFrom === null ? -1 : times.findIndex(t => t + stepMs > openFrom);
 
   // Line path with breaks wherever a value is missing
   function pathFor(values) {
@@ -124,6 +127,12 @@ export default function LineChart({ times, series, unit, height = 280, limits = 
             width={Math.max(2, x(b) - x(a) + innerW / Math.max(1, n - 1))} height={innerH} fill="url(#hatch)" />
         ))}
 
+        {openIdx >= 0 && (
+          <rect x={x(openIdx) - (innerW / Math.max(1, n - 1)) / 2} y={PAD.top}
+            width={PAD.left + innerW - x(openIdx) + (innerW / Math.max(1, n - 1)) / 2} height={innerH}
+            fill="var(--accent-light)" />
+        )}
+
         {/* Grid and Y axis */}
         {ticks.map(t => (
           <g key={t}>
@@ -168,7 +177,7 @@ export default function LineChart({ times, series, unit, height = 280, limits = 
 
       {hover && (
         <div className="tooltip" style={{ left: tooltipLeft(hover.px, width), top: 40 }}>
-          <div className="tooltip-title">{formatLocal(times[hover.i])}</div>
+          <div className="tooltip-title">{formatLocal(times[hover.i])}{openIdx >= 0 && hover.i >= openIdx ? ' (so far)' : ''}</div>
           {visible.map(s => (
             <div className="tooltip-row" key={s.id}>
               <span><span className="legend-key" style={{ background: s.color }} />{s.name}</span>
@@ -179,6 +188,12 @@ export default function LineChart({ times, series, unit, height = 280, limits = 
       )}
 
       {breakNote && <div className="chart-note">{breakNote}</div>}
+      {openIdx >= 0 && (
+        <div className="chart-note">
+          <span className="key"><span className="gap-key" style={{ background: 'var(--accent-light)' }} /> Green area at the end:
+            still filling in. These newest minutes are not final yet and will change as readings arrive.</span>
+        </div>
+      )}
       {gaps.length > 0 && (
         <div className="chart-note">
           <span className="key"><span className="gap-key" /> Striped area: the meter sent no readings. This time is

@@ -17,7 +17,7 @@ All numbers below were measured on this repository, on 2026-12-09, on a laptop w
 |---|---|---|
 | Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
 | Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
-| Unit and integration tests | **82 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
+| Unit and integration tests | **86 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
 | Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
 | Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
 | Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
@@ -42,10 +42,10 @@ Without `GROQ_API_KEY`, everything except the chat still works: dashboard, alert
 
 | Feature | What it does |
 |---|---|
-| **Overview** | which machines need attention today, cost, idle waste and carbon for the chosen period |
-| **Machine pages** | power, unbalance and idle time against the limit lines, with the reasons behind each risk score |
+| **Home** | three numbers in plain words (cost, money wasted while idle, yearly saving), each machine right now, the load chart and where the money went |
+| **Machine pages** | power now, cost and idle waste, the reasons behind the health rating, the load chart; motor and supply charts are folded under "For your electrician" |
 | **Alerts** | each alert names the rule, the standard and clause it broke, and whether the machine or the supply is the cause; staff mark it as handled |
-| **Data quality** | missing hours, refused readings with their reason, duplicates, frozen meters: nothing is hidden |
+| **Data quality** | missing hours, refused readings with their reason, duplicates, frozen meters: nothing is hidden (linked from Home as "Can I trust these numbers?") |
 | **Copilot chat** | plain-English questions; every answer shows "How I got this answer" (tools, inputs, time) |
 | **Morning report** | one message a day: the one action to take first, then yesterday's cost, waste, alerts and gaps |
 
@@ -115,6 +115,19 @@ Every reading goes through three stages ([filters.py](services/ingest/filters.py
 - **Flag** what is odd but possible: phase loss, power above V x I, frozen meter, readings too close together.
 
 Missing data is shown as missing, never as zero, and the copilot must say so in its answer.
+
+**Live pieces are labelled, not hidden.** A reading at 11:03 is saved at once and the 11:00-11:10 piece is rebuilt
+from the readings so far, so the dashboard stays live. That piece is *open* until it ended `final_grace_s` (80 s,
+two late readings) ago ([timeutil.open_from](services/shared/timeutil.py)). While it is open:
+- every tool result that reaches it carries `so_far: true`, `open_from` and a note, so the copilot says "so far";
+- charts shade the open part and the tooltip says "(so far)";
+- alert rules judge only final pieces, so a half-filled piece cannot fake a low or high 10-minute average
+  (an alert can come up to ~11 minutes later, never wrong);
+- `compare_periods` cuts a finished period to the length of an unfinished one (half a week is never compared
+  with a whole week).
+
+A reading that arrives after the grace period reopens its piece and the rebuild gives the same result as if it had
+come on time (tested in `tests/test_incremental.py`).
 
 ### 4. Least privilege everywhere
 
@@ -227,7 +240,7 @@ against a real bill.
 | D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
 | D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
 | D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
-| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest | **82 pass** |
+| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces | **86 pass** |
 
 Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
 through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
@@ -308,7 +321,7 @@ queries flat. The first changes would be the read replica and the shared cache.
 config/          rules and researched facts (site, tariff, thresholds, machines, LLM settings)
 sql/schema.sql   tables, views, compression and retention policies
 services/        gateway, web (React), ingest, tools_api, shared
-tests/           82 tests (pytest)
+tests/           86 tests (pytest)
 eval/            check_metrics, check_tools, run_eval (copilot), bench (speed), questions.yaml
 docs/            explainer, research memo and log, performance report, diagrams
 ```

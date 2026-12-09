@@ -74,6 +74,7 @@ class Config:
         self.tz = ZoneInfo(settings['timezone'])
         self.interval_s = int(settings['reading_interval_s'])
         self.bucket_s = int(settings['bucket_s'])
+        self.final_grace_s = int(settings['final_grace_s'])
         self.check()
 
     def check(self):
