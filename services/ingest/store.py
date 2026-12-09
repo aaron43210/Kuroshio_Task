@@ -69,6 +69,16 @@ def migrate(conn, cfg):
     # 'with' closes the file automatically
     with open(SCHEMA_FILE) as file:
         schema_sql = file.read()
+    # Several ingest copies start at the same time: one migrates, the others wait, then find nothing to do
+    conn.execute('SELECT pg_advisory_lock(hashtext(%s))', (MIGRATE_LOCK,))
+    try:
+        return migrate_locked(conn, cfg, schema_sql)
+    finally:
+        conn.execute('SELECT pg_advisory_unlock(hashtext(%s))', (MIGRATE_LOCK,))
+
+
+def migrate_locked(conn, cfg, schema_sql):
+    """Purpose: migrate() itself, run while holding MIGRATE_LOCK."""
     with conn.cursor() as cur:
         cur.execute(schema_sql)
         apply_storage(cur, cfg)
@@ -174,6 +184,7 @@ def try_ts(raw_row):
 
 
 PLANT_LOCK = 'plant_pricing'     # advisory lock name shared by every writer of agg_day prices
+MIGRATE_LOCK = 'plant_migrate'   # one copy of ingest runs migrate() at a time
 
 
 def lock_machines(cur, machine_ids):

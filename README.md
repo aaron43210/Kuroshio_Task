@@ -17,7 +17,7 @@ All numbers below were measured on this repository, on 2026-12-09, on a laptop w
 |---|---|---|
 | Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
 | Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
-| Unit and integration tests | **126 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
+| Unit and integration tests | **128 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
 | Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
 | Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
 | Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
@@ -55,15 +55,37 @@ Without `GROQ_API_KEY`, everything except the chat still works: dashboard, alert
 flowchart LR
     meters["5 meters<br/>1 reading / 40 s"] -->|POST /ingest<br/>per-meter key| gw
     owner["Owner<br/>browser / phone"] -->|http :8080| gw
-    gw["gateway<br/>nginx"] -->|/ingest| ingest
-    gw -->|/api + web key added here| tools["tools-api<br/>15 tools + chat"]
-    ingest["ingest<br/>save, summarise,<br/>alert loop, digest"] -->|writer role| pg[("Postgres 16<br/>TimescaleDB")]
+    gw["gateway<br/>nginx, failover"] -->|/ingest| ingest
+    gw -->|/api + web key added here| tools["tools-api x2<br/>15 tools + chat"]
+    ingest["ingest x2<br/>save, summarise;<br/>one copy runs alerts, digest"] -->|writer role| pg[("Postgres 16<br/>TimescaleDB")]
     tools -->|read-only role| pg
     tools -->|tool calls| llm["LLM (Groq)<br/>OpenAI-compatible"]
     ingest -->|morning report| out["file / e-mail / webhook"]
 ```
 
 Pictures: [data flow](docs/data_flow.png) and [database design](docs/db_design.png).
+
+### Failover: two copies of each service
+
+ingest and tools-api each run in **2 copies** (`INGEST_REPLICAS`, `TOOLS_REPLICAS` in `.env`; default 2).
+
+- **Gateway:** Docker's DNS returns both copies; nginx takes turns and, if a copy is down (refused, timed out, 502/503),
+  sends the request to the other one. Meter batches and tool calls may be resent safely (a saved reading is skipped by
+  its key; tools only read). A chat question is only moved if it never reached a copy, so the LLM is not asked twice.
+- **Background jobs:** every ingest copy saves readings, but only one runs the alert loop and the morning report. It
+  holds a Postgres advisory lock on its own connection; if that copy dies, the connection closes, the lock is freed,
+  and the other copy takes over within one loop (60 s). No coordinator, no duplicate alerts or reports.
+- **Start-up:** copies starting together take turns on the schema set-up (a second advisory lock).
+- **Tested live:** with one tools-api copy and the leading ingest copy killed, 10 of 10 dashboard calls still
+  answered and the other ingest copy took over the background jobs within a minute.
+- **Known limits:** the tool cache and the per-agent rate limit are per copy (2 copies allow up to twice the rate);
+  `/ingest/metrics` shows the copy that answered. Connections: 2 x (20 + 4 + 2) for tools-api plus 2 x 10 for ingest
+  stay under Postgres' 100.
+- **Not covered locally: the database.** One Postgres is still one point of failure. In production it becomes a
+  managed Postgres with a standby in another zone (automatic failover in about a minute), daily backups and
+  point-in-time restore. TimescaleDB compression needs Timescale Cloud or a self-managed cluster (Patroni); most
+  cloud Postgres services ship only the Apache edition without compression. The services already reconnect after a
+  database restart (pool health checks), so no code change is needed: only the connection URLs in `.env`.
 
 | Service | Folder | Job |
 |---|---|---|
@@ -254,7 +276,7 @@ against a real bill.
 | D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
 | D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
 | D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
-| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings | **126 pass** |
+| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings, failover | **128 pass** |
 
 Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
 through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
@@ -306,14 +328,14 @@ The design does not change; the hosting and the edges do.
 
 | Area | Demo today | Production |
 |---|---|---|
-| Database | Postgres + TimescaleDB in Docker | managed Postgres with TimescaleDB (or Timescale Cloud): automatic backups, point-in-time restore, a read replica for the tools |
-| Services | Docker Compose on one machine | the same images on a managed container platform, 2+ replicas behind the gateway, health checks already in place |
+| Database | Postgres + TimescaleDB in Docker (single point of failure) | Timescale Cloud, or Postgres + TimescaleDB with Patroni: a standby with automatic failover, backups, point-in-time restore, a read replica for the tools |
+| Services | Docker Compose on one machine, 2 copies of ingest and tools-api with failover | the same images on a managed container platform across 2+ hosts or zones, health checks already in place |
 | Secrets | laptop defaults in `docker-compose.yml`, overridden by `.env` | a secrets manager; every password and key from `.env.example` set per environment |
 | Access | gateway key, no logins | TLS and single sign-on at the gateway; acknowledgements tied to the signed-in person |
 | Meters | HTTP batches with per-meter keys | an edge gateway that buffers when the network drops and resends (ingest is already safe to resend to) |
-| Live view | dashboard refreshes every 60 s | server-sent events from ingest when someone needs sub-minute updates |
+| Live view | dashboard refreshes every 10 s | server-sent events from ingest when someone needs sub-minute updates |
 | Cache and metrics | in-process, 1 worker | Redis for the tool cache; Prometheus scraping `/metrics` with alerting on ingest gaps |
-| LLM | Groq free tier (8,000 tokens a minute) | a paid tier or a self-hosted model behind the same OpenAI-compatible client (one setting); stream answers to the browser |
+| LLM | Groq free tier (8,000 tokens a minute, 200,000 a day); answers streamed | a paid tier or a self-hosted model behind the same OpenAI-compatible client (one setting) |
 | Quality gate | tests, lint, D5 checks run by hand | CI runs tests, lint, `check_metrics`, `check_tools` and the copilot eval on every change |
 
 At 500 machines (about 1.1 M readings a day) the same design holds: batch inserts, compression and the totals keep
@@ -343,7 +365,7 @@ queries flat. The first changes would be the read replica and the shared cache.
 config/          rules and researched facts (site, tariff, thresholds, machines, LLM settings)
 sql/schema.sql   tables, views and indexes (chunk sizes, compression and retention come from settings.yaml)
 services/        gateway, web (React), ingest, tools_api, shared
-tests/           126 tests (pytest)
+tests/           128 tests (pytest)
 eval/            check_metrics, check_tools, run_eval (copilot), bench (speed), questions.yaml
 docs/            explainer, research memo and log, performance report, diagrams
 ```

@@ -11,6 +11,11 @@ http {
     resolver 127.0.0.11 valid=10s;     # Docker DNS: re-resolve services after a container is recreated
     client_max_body_size 5m;            # a 5,000-row batch is about 1.5 MB of JSON
     proxy_read_timeout 120s;            # a chat answer can take tens of seconds (LLM)
+    # Failover: each service runs in 2 copies; Docker DNS returns both addresses and nginx takes turns.
+    # If a copy is down (connection refused, or 502/503 while it restarts), the request goes to the other copy.
+    proxy_connect_timeout 2s;
+    proxy_next_upstream error timeout http_502 http_503;
+    proxy_next_upstream_tries 2;
 
     # Dashboard requests carry no key: the gateway adds the web key. An agent that sends its own key keeps it
     # (its own name, rate limit and SQL permission in tools-api).
@@ -34,6 +39,8 @@ http {
             set $ingest http://ingest:8001;      # a variable makes nginx resolve per request, not once at start
             proxy_pass $ingest;
             proxy_set_header X-Forwarded-For $remote_addr;
+            # a batch may be resent to the other copy even after it was sent: the key skips any copy already saved
+            proxy_next_upstream error timeout http_502 http_503 non_idempotent;
         }
         location ~ ^/api/chat(/stream)?$ {      # the chat, plain or streamed: LLM rate limit
             limit_req zone=chat burst=5;
@@ -49,6 +56,8 @@ http {
             proxy_pass $tools;
             proxy_set_header X-API-Key $agent_key;
             proxy_set_header X-Forwarded-For $remote_addr;
+            # tools only read (an acknowledgement sets the same values again): safe to send to the other copy
+            proxy_next_upstream error timeout http_502 http_503 non_idempotent;
         }
         location / {                             # the React dashboard (single-page app)
             root /usr/share/nginx/html;

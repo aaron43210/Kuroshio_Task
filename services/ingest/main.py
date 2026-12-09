@@ -62,13 +62,44 @@ def known_key(x_api_key: str | None = Header(default=None)):
     raise HTTPException(status_code=401, detail='invalid API key')
 
 
+LEADER_LOCK = 'plant_background_jobs'   # held by the one ingest copy that runs alerts and the morning report
+
+
+def is_leader(state):
+    """Purpose: True while this ingest copy runs the background jobs (alerts, morning report).
+    How: one plain connection holds a session advisory lock. Every copy saves readings, but only the lock holder
+    runs the jobs, so an alert or a report is never made twice. If the holder dies, its connection closes, the
+    lock is freed, and another copy takes over within one loop (failover, no coordinator needed).
+    Arguments: state - dict that keeps the lock connection between calls ({'conn': connection or None})."""
+    conn = state.get('conn')
+    if conn is not None:
+        try:
+            conn.execute('SELECT 1')                 # still connected = still holding the lock
+            return True
+        except psycopg.Error:
+            conn.close()                             # lost (database restart): try to win the lock again
+            state['conn'] = None
+    conn = db.connect('writer')
+    if conn.execute('SELECT pg_try_advisory_lock(hashtext(%s)) AS won', (LEADER_LOCK,)).fetchone()['won']:
+        state['conn'] = conn
+        logger.info('This ingest copy now runs the background jobs (alerts, morning report)')
+        return True
+    conn.close()
+    return False
+
+
 def alert_loop(stop_event):
     """Purpose: run the alert rules every minute (PRD 2.1 step 3) until the service stops.
-    Assumption: a failed cycle is logged and retried next minute; it never stops ingest."""
+    Assumption: a failed cycle is logged and retried next minute; it never stops ingest. With several ingest
+                copies only the leader runs it (is_leader)."""
     cfg = get_config()
     every_s = cfg.settings['alerts']['loop_every_s']
+    leader = {'conn': None}
     while not stop_event.is_set():
         try:
+            if not is_leader(leader):
+                stop_event.wait(every_s)
+                continue
             with db.get_pool('writer').connection() as conn:
                 summary = alerts.run_cycle(conn, cfg)
                 if summary['opened'] or summary['explained']:
@@ -82,6 +113,8 @@ def alert_loop(stop_event):
             # Any other bug must not end the thread: alerts would silently stop for good
             logger.exception('Alert cycle crashed, will retry next minute')
         stop_event.wait(every_s)
+    if leader['conn'] is not None:
+        leader['conn'].close()                       # frees the lock at once for the other copy
 
 
 @asynccontextmanager
