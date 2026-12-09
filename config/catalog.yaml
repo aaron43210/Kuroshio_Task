@@ -1,0 +1,56 @@
+# Data catalog: every measure is defined ONCE here (PRD 9.3).
+# The same file tells the LLM what exists (describe_data), tells the planner how to
+# compute it (query_measures), and drives the tool tests (eval/check_tools.py).
+#
+# kind tells the planner how to aggregate summary rows (agg_10m / agg_day):
+#   mean  : avg = time-weighted average of <column>_avg, min = MIN(<column>_min), max = MAX(<column>_max)
+#   rate  : avg = SUM(<numerator>) * 3600 / SUM(observed_s)  (kW from kWh), min/max from columns
+#   ratio : SUM(<numerator>) / SUM(<denominator>)
+#   sum   : SUM(<column>) * scale
+#   coverage : computed from observed seconds and the expected seconds of the period
+#   raw_only : exists only on single readings (grain raw)
+# raw: how one reading gives the value (a column of readings, or a derived name in services/shared/maths.py)
+
+families:                         # "v" means all three phase voltages, and so on (group by phase)
+  v: [v_l1, v_l2, v_l3]
+  i: [i_l1, i_l2, i_l3]
+  p: [p_l1, p_l2, p_l3]
+
+measures:
+  v_l1: {unit: V, kind: mean, column: v_l1, raw: v_l1, aggs: [avg, min, max, p95], meaning: "voltage on phase 1 (L1), phase-to-neutral", synonyms: [phase 1 voltage, L1 volts, voltage phase A]}
+  v_l2: {unit: V, kind: mean, column: v_l2, raw: v_l2, aggs: [avg, min, max, p95], meaning: "voltage on phase 2 (L2), phase-to-neutral", synonyms: [phase 2 voltage, L2 volts, voltage phase B]}
+  v_l3: {unit: V, kind: mean, column: v_l3, raw: v_l3, aggs: [avg, min, max, p95], meaning: "voltage on phase 3 (L3), phase-to-neutral", synonyms: [phase 3 voltage, L3 volts, voltage phase C]}
+  i_l1: {unit: A, kind: mean, column: i_l1, raw: i_l1, aggs: [avg, min, max, p95], meaning: "current on phase 1 (L1)", synonyms: [phase 1 current, L1 amps, current phase A]}
+  i_l2: {unit: A, kind: mean, column: i_l2, raw: i_l2, aggs: [avg, min, max, p95], meaning: "current on phase 2 (L2)", synonyms: [phase 2 current, L2 amps, current phase B]}
+  i_l3: {unit: A, kind: mean, column: i_l3, raw: i_l3, aggs: [avg, min, max, p95], meaning: "current on phase 3 (L3)", synonyms: [phase 3 current, L3 amps, current phase C]}
+  p_l1: {unit: kW, kind: mean, column: p_l1, raw: p_l1, aggs: [avg, min, max, p95], meaning: "real power on phase 1 (L1)", synonyms: [phase 1 power, L1 kW]}
+  p_l2: {unit: kW, kind: mean, column: p_l2, raw: p_l2, aggs: [avg, min, max, p95], meaning: "real power on phase 2 (L2)", synonyms: [phase 2 power, L2 kW]}
+  p_l3: {unit: kW, kind: mean, column: p_l3, raw: p_l3, aggs: [avg, min, max, p95], meaning: "real power on phase 3 (L3)", synonyms: [phase 3 power, L3 kW]}
+
+  p_total: {unit: kW, kind: rate, numerator: energy_kwh, min_column: kw_min, max_column: kw_max, raw: p_total, aggs: [avg, min, max, p95], meaning: "total real power of the machine (load); avg = energy / observed time", synonyms: [power, load, kw, demand, total power]}
+  s_total: {unit: kVA, kind: rate, numerator: s_kvah, raw: s_total, aggs: [avg, p95], meaning: "apparent power (sum of V x I over the 3 phases)", synonyms: [apparent power, kva]}
+  pf: {unit: "", kind: ratio, numerator: energy_kwh, denominator: s_kvah, raw: pf, aggs: [avg], meaning: "power factor = real energy / apparent energy (displacement and distortion together)", synonyms: [power factor, cos phi]}
+  v_unbal_pct: {unit: "%", kind: mean, column: v_unbal, raw: v_unbal_pct, aggs: [avg, max, p95], meaning: "voltage unbalance, PVUR: largest deviation from the 3-phase average / average", synonyms: [voltage unbalance, voltage imbalance, phase voltage unbalance]}
+  i_unbal_pct: {unit: "%", kind: mean, column: i_unbal, weight: i_unbal_s, raw: i_unbal_pct, aggs: [avg, max, p95], meaning: "current unbalance (PVUR), only while the machine is on", synonyms: [current unbalance, current imbalance, motor imbalance, phase imbalance]}
+
+  energy_kwh: {unit: kWh, kind: sum, column: energy_kwh, aggs: [sum], meaning: "measured energy; missing time is not counted (never zero-filled)", synonyms: [energy, consumption, kwh, electricity used]}
+  cost_aed: {unit: AED, kind: sum, column: cost_aed, aggs: [sum], meaning: "energy cost at the tariff valid that day, excluding 5 % VAT", synonyms: [cost, bill, money, spend]}
+  idle_kwh: {unit: kWh, kind: sum, column: idle_kwh, aggs: [sum], meaning: "energy used while idle (on but doing no useful work)", synonyms: [idle energy, wasted energy]}
+  idle_cost_aed: {unit: AED, kind: sum, column: idle_cost_aed, aggs: [sum], meaning: "idle energy x the marginal tariff rate: what switching off would have saved", synonyms: [idle cost, waste cost, cost of leaving machines on]}
+  co2_kg: {unit: kg CO2, kind: sum, column: co2_kg, aggs: [sum], meaning: "location-based Scope 2 emissions = energy x grid emission factor of that day", synonyms: [carbon, co2, emissions, carbon footprint]}
+
+  run_h: {unit: h, kind: sum, column: run_s, scale: 0.000277777777777778, aggs: [sum], meaning: "hours running", synonyms: [running hours, run time, production hours]}
+  idle_h: {unit: h, kind: sum, column: idle_s, scale: 0.000277777777777778, aggs: [sum], meaning: "hours idle", synonyms: [idle hours, idle time]}
+  off_h: {unit: h, kind: sum, column: off_s, scale: 0.000277777777777778, aggs: [sum], meaning: "hours off (measured)", synonyms: [off hours, off time]}
+  observed_h: {unit: h, kind: sum, column: observed_s, scale: 0.000277777777777778, aggs: [sum], meaning: "hours with good readings", synonyms: [measured hours]}
+
+  coverage_pct: {unit: "%", kind: coverage, aggs: [avg], meaning: "good-reading seconds / expected seconds x 100", synonyms: [coverage, completeness, data completeness]}
+  missing_h: {unit: h, kind: coverage, aggs: [sum], meaning: "expected hours with no good reading (outage, frozen meter)", synonyms: [missing hours, outage hours, gap]}
+
+  n_samples: {unit: count, kind: sum, column: n_samples, aggs: [sum], meaning: "readings stored", synonyms: [readings, samples]}
+  n_duplicate: {unit: count, kind: sum, column: n_duplicate, aggs: [sum], meaning: "exact copies received and skipped", synonyms: [duplicates, copies]}
+  n_rejected: {unit: count, kind: sum, column: n_rejected, aggs: [sum], meaning: "rows refused by the filters", synonyms: [rejected, refused, bad rows]}
+  n_flagged: {unit: count, kind: sum, column: n_flagged, aggs: [sum], meaning: "rows kept but marked odd", synonyms: [flagged]}
+  n_stuck: {unit: count, kind: sum, column: n_stuck, aggs: [sum], meaning: "readings excluded as a frozen meter", synonyms: [frozen readings, stuck readings]}
+
+  state: {unit: "", kind: raw_only, raw: state, aggs: [], meaning: "off, idle or running for one reading", synonyms: [status, mode]}

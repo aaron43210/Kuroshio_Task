@@ -1,0 +1,55 @@
+# Alert rules. Every threshold has its standard (or says it is guidance) and a source link.
+# Change a value, then run: python -m services.ingest.cli realert --from <date> --to <date>
+
+electrical:
+  voltage_unbalance:
+    measure: v_unbal_avg          # 10-minute average PVUR, percent
+    warning_pct: 1.0
+    critical_pct: 2.0
+    min_pieces: 3                 # 3 x 10 min in a row (30 min), so a short blip is not an alert
+    supply_min_machines: 3        # 3 or more machines at once -> cause = supply
+    standard: "NEMA MG-1 14.36 (derate above 1 %); IEC 60034-1:2010 clause 7.2.1.1 (1 % long term); EN 50160 (supply 2 %)"
+    clause: "NEMA MG-1 14.36"
+    source: https://www.energy.gov/sites/prod/files/2014/04/f15/eliminate_voltage_unbalanced_motor_systemts7.pdf
+  current_unbalance:
+    measure: i_unbal_avg
+    warning_pct: 5.0
+    critical_pct: 10.0
+    min_pieces: 3
+    min_load_pct: 30              # only judged when the machine draws >= 30 % of rated kW
+    balanced_voltage_pct: 1.0     # voltage below this -> cause = machine
+    standard: "EASA / US DOE guidance: current unbalance is 6-10x voltage unbalance; above 10 % investigate (guidance, not a standard)"
+    clause: "DOE Motor Systems Tip Sheet 7; EASA"
+    source: https://www.pumpsandsystems.com/roi-motor-maintenance-measurements
+  long_idle:
+    idle_share: 0.9               # a piece counts as idle when >= 90 % of its observed time is idle
+    min_pieces: 3                 # 30 minutes
+    min_observed_s: 300           # a piece needs at least 5 observed minutes to be judged idle
+    severity: info
+    standard: "Switch-off break-even for idle plastics equipment (Tangram energy-management guide)"
+    clause: "Tangram, Energy management in plastics processing"
+    source: https://tangram.co.uk/wp-content/uploads/Energy-and-Sustainability-Topics-Energy-management-in-plastics-processing.pdf
+
+sensor:                           # PRD 7.4: the meter, not the machine, is the problem
+  meter_offline:
+    no_data_min: 5
+    severity: critical
+  meter_gappy:
+    min_coverage_pct: 90          # per hour
+    severity: warning
+  duplicate_flood:
+    max_share_pct: 20             # duplicates / received, per hour
+    min_received: 30
+    severity: warning
+  reject_rate_high:
+    max_share_pct: 5
+    min_received: 30
+    severity: warning
+  stuck_sensor:
+    severity: critical            # uses summaries.stuck_min_readings
+  power_mismatch:
+    max_share_pct: 10             # flagged readings / readings, per hour
+    severity: warning
+  clock_drift:
+    min_future_refusals: 1        # per hour
+    severity: warning

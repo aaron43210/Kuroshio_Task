@@ -1,0 +1,25 @@
+# Site: Dubai (PRD 11.6). A new site is this file + SITE=dubai + "python -m services.ingest.cli reprice". No code change.
+site_id: dubai
+display_name: Hamra Polymers, Dubai (planned)
+utility: Dubai Electricity and Water Authority (DEWA)
+currency: AED
+vat_pct: 5
+
+tariffs:
+  - id: dewa_industrial_slab
+    valid_from: "2011-01-01"
+    description: "DEWA industrial monthly slab: 23 fils up to 10,000 kWh, 38 fils above, + 6 fils fuel surcharge"
+    slabs:
+      - {up_to_kwh: 10000, rate: 0.23}
+      - {up_to_kwh: null, rate: 0.38}
+    surcharge_per_kwh: 0.06
+    source: "https://dlp.dubai.gov.ae/Legislation%20Reference/2011/Executive%20Council%20Resolution%20No.%20(16)%20of%202011.html"
+
+emission_factors:
+  - id: dewa_2024
+    valid_from: "2024-01-01"
+    kg_per_kwh: 0.4045
+    basis: "location-based Scope 2, DEWA Integrated Report 2024"
+    source: "https://feeds.dfm.ae/documents/2025/Mar/11/234e2cf3-a69a-47f0-820e-8a710606a59c/DEWA%20Integrated%20Repo.pdf"
+
+comparison_factors: []

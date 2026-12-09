@@ -1,0 +1,268 @@
+# Plant Copilot: Hamra Polymers, Ras Al Khaimah
+
+An energy copilot for the owner of a small plastics plant. Five three-phase machines send one meter reading every
+40 seconds. The system stores every reading, raises alerts that cite an electrical standard, shows a plain dashboard,
+sends a morning report, and answers questions in plain English.
+
+**The core idea:** the language model never calculates. Tested code computes every number; the model only picks the
+tool and words the answer, and a number check rejects any figure that no tool returned.
+
+New to the project? [docs/explainer.md](docs/explainer.md) is a plain-English walk-through with pictures.
+
+## Results at a glance
+
+All numbers below were measured on this repository, on 2026-12-09, on a laptop with Docker.
+
+| What | Result | How to reproduce |
+|---|---|---|
+| Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
+| Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
+| Unit and integration tests | **82 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
+| Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
+| Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
+| Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
+| LLM tokens per common question (fast path) | **~900 instead of ~4,600** (80 % less, measured) | see [LLM tokens](#llm-tokens-and-speed) |
+| 5 meters sending 4 weeks of data at the same time | 300,778 readings in 26 s, **0 errors or deadlocks** | `docker compose run --rm seed python -m eval.bench` |
+| Everyday tool calls (status, 7-day cost, alerts, risk) | p50 under 1 ms, p95 under 5 ms | same benchmark |
+
+Full reports: [eval/report.md](eval/report.md) (every question, answer and tool trace) and
+[docs/performance.md](docs/performance.md) (setup and timings).
+
+## Run it
+
+```bash
+cp .env.example .env          # optional: add GROQ_API_KEY for the chat; everything else has laptop defaults
+docker compose up -d --build  # the first start generates and loads 4 weeks of synthetic data
+open http://localhost:8080
+```
+
+Without `GROQ_API_KEY`, everything except the chat still works: dashboard, alerts with template text, digest and tools.
+
+## What the owner gets
+
+| Feature | What it does |
+|---|---|
+| **Overview** | which machines need attention today, cost, idle waste and carbon for the chosen period |
+| **Machine pages** | power, unbalance and idle time against the limit lines, with the reasons behind each risk score |
+| **Alerts** | each alert names the rule, the standard and clause it broke, and whether the machine or the supply is the cause; staff mark it as handled |
+| **Data quality** | missing hours, refused readings with their reason, duplicates, frozen meters: nothing is hidden |
+| **Copilot chat** | plain-English questions; every answer shows "How I got this answer" (tools, inputs, time) |
+| **Morning report** | one message a day: the one action to take first, then yesterday's cost, waste, alerts and gaps |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    meters["5 meters<br/>1 reading / 40 s"] -->|POST /ingest<br/>per-meter key| gw
+    owner["Owner<br/>browser / phone"] -->|http :8080| gw
+    gw["gateway<br/>nginx"] -->|/ingest| ingest
+    gw -->|/api + web key added here| tools["tools-api<br/>13 tools + chat"]
+    ingest["ingest<br/>save, summarise,<br/>alert loop, digest"] -->|writer role| pg[("Postgres 16<br/>TimescaleDB")]
+    tools -->|read-only role| pg
+    tools -->|tool calls| llm["LLM (Groq)<br/>OpenAI-compatible"]
+    ingest -->|alert wording<br/>leftover quota only| llm
+    ingest -->|morning report| out["file / e-mail / webhook"]
+```
+
+Pictures: [data flow](docs/data_flow.png) and [database design](docs/db_design.png).
+
+| Service | Folder | Job |
+|---|---|---|
+| gateway | `services/gateway/` | the only public port; serves the dashboard; adds the web key server-side; rate-limits the chat |
+| web | `services/web/` | React dashboard (built into the gateway image) |
+| ingest | `services/ingest/` | `POST /ingest`; checks and saves readings; keeps the totals current; alert loop; morning digest |
+| tools-api | `services/tools_api/` | the 13 tools, the chat loop, alert acknowledge |
+| shared | `services/shared/` | config, database pools, LLM client, metrics, time and maths helpers |
+
+Other folders: `config/` (every rule and researched fact, with its source), `sql/` (schema), `tests/`, `eval/`, `docs/`.
+
+## Why this architecture
+
+The brief is a copilot for **5 machines** that an owner must be able to **trust**. Two facts drive every decision:
+the data is small (about 11,000 readings a day), and a wrong number told confidently is worse than no answer.
+
+### 1. Tools compute, the LLM only explains
+
+The LLM is offered 13 tested tools (cost, carbon, alerts, risk, data quality, savings, comparisons, measures, events).
+It chooses one; the server runs it; the LLM words the result. Then the **number check** compares every number in the
+answer with the tool results, by value **and unit kind** ("40 %" fails if the tool said "40 risk points"). One retry,
+then a visible warning.
+
+- Accuracy can be **tested without the LLM**: 1,062 tool checks against pandas.
+- The dashboard calls the **same tools**, so a chart and a chat answer cannot disagree.
+- Free SQL by the LLM (`sql_readonly`) exists only as a last resort: 5 read-only views, 2 s limit.
+
+### 2. One database, with pre-computed totals
+
+Postgres 16 with TimescaleDB holds three layers:
+
+| Layer | Tables | Why |
+|---|---|---|
+| Raw truth | `readings` (key = machine + time), `readings_rejected` (with reason), `ingest_batches` | never changed; the key makes a resent reading impossible to store twice |
+| Totals | `agg_10m`, `agg_day`, `machine_status` | energy, idle, cost and CO2 already worked out; "last 7 days cost" reads 35 rows in under 1 ms instead of 300,000 readings |
+| Results | `alerts`, `digests`, `config_state` | what the owner acts on; `config_state` warns when rules changed and totals need a rebuild |
+
+Each batch is saved **and** its 10-minute, day and month totals are recomputed from the raw readings **in one
+transaction**. Totals are recomputed, never incremented, so a retry can never double-count. Readings are split into
+weekly chunks, compressed after 14 days and kept 2 years, all by TimescaleDB policies.
+
+### 3. Honest data handling
+
+Every reading goes through three stages ([filters.py](services/ingest/filters.py)):
+- **Refuse** what cannot be true: missing fields, NaN, negative current, voltage above 1.2 x 230 V, power above 1.5 x
+  rated, timestamps in the future or older than 14 days. Each is kept with its reason.
+- **Skip** exact resends (counted); **refuse** a reading with the same time but different values.
+- **Flag** what is odd but possible: phase loss, power above V x I, frozen meter, readings too close together.
+
+Missing data is shown as missing, never as zero, and the copilot must say so in its answer.
+
+### 4. Least privilege everywhere
+
+| Role | Can do |
+|---|---|
+| owner | start-up only: creates tables, views and roles |
+| writer (ingest) | reads and writes rows; cannot create, alter, drop or truncate (tested) |
+| reader (tools) | read-only; every query stops after 500 ms |
+| sandbox (`sql_readonly`) | 5 views only; 2 s limit |
+| ack (staff) | may change only the 3 "handled" columns of an alert (tested) |
+
+The LLM has no write tool at all. The browser holds no key: the gateway adds it.
+
+### 5. Everything researched lives in config
+
+Tariff (EtihadWE 0.44 AED/kWh), emission factor (EWEC 0.243 kg/kWh), unbalance limits (NEMA MG-1, IEC 60034-1,
+EN 50160) and idle rules are YAML files with their source links ([research memo](docs/research_memo.md)). Moving the
+plant to Dubai is a config file (`config/sites/dubai.yaml`, DEWA slab tariff), not a code change.
+
+## Why simple is the right choice here
+
+Each common "bigger" design was considered and rejected **for this scale**, with the point at which it would become right:
+
+| Bigger option | Why not here | When it becomes right |
+|---|---|---|
+| Kafka / stream processing | 5 readings per 40 s; one transaction already saves a batch and its totals in 38 ms (p50, under parallel load) | thousands of meters, or several consumers of the same stream |
+| Microservices + Kubernetes | 3 small services and 1 database start with one command; fewer moving parts to fail | several teams, independent release cycles |
+| Separate time-series DB + Grafana | TimescaleDB gives time-series storage and SQL in the same Postgres the app already needs | very high write rates, or an existing Grafana estate |
+| RAG / vector database | the answers are numbers from tables, not passages from documents; retrieval would add a way to be wrong | large manuals or maintenance logs to search |
+| Text-to-SQL agent | an LLM writing SQL can pick the wrong table, period or unit silently; tested tools cannot | open-ended analysis by trained analysts, with review |
+| ML anomaly detection | 4 weeks of synthetic data cannot validate a model; standards-based rules are explainable and citable | 6-12 months of real readings with labelled failures |
+
+The result: every number is testable, every answer is traceable, and the whole system runs on a laptop.
+
+## How a question is answered
+
+0. **Fast path:** a plain question ("What did idle cost last week?") is matched by the server to one tool and one
+   period, using word lists in `config/settings.yaml` ([intent.py](services/tools_api/intent.py)). The tool runs and
+   the LLM makes **one** call with its result and no tool list. Anything with a date, a comparison, a "why" or an
+   unknown word skips this and takes the normal loop.
+1. The question, the rules and the 7 core tools go to the LLM. The other 6 tools sit behind one `more_tools` tool,
+   which saves about 1,500 tokens per call.
+2. The LLM picks tools; the server runs them with the read-only role. The answer shows every step.
+3. The number check compares each number and its unit with the tool results.
+4. If the LLM provider's quota runs out **after** the tools ran, the answer shows the database results as they are,
+   clearly marked, instead of an error. Before any tool ran, it says "busy, try again in N s".
+
+## Evaluation
+
+| Set | What it tests | Result |
+|---|---|---|
+| D5 `check_metrics` | stored totals equal pandas on the raw file | **14 / 14** |
+| D5 `check_tools` | every tool against independent answers | **1,062 / 1,062** |
+| D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
+| D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
+| D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
+| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest | **82 pass** |
+
+Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
+through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
+
+**Honest status:** the latest run (2026-12-09) stopped after 24 of 36 questions when the free tier's daily quota
+(200,000 tokens per model) ran out, and it measured the code before the token savings below. Two of its failures
+(G10, G15) traced back to dates written with typographic hyphens, which are now normalised (tested). Rerun
+`python -m eval.run_eval --runs 1` after the quota resets; [eval/report.md](eval/report.md) lists every failure.
+
+## LLM tokens and speed
+
+Measured on 2026-12-09 (token counts calibrated against the provider's own usage figures).
+
+| Question type | Before | Now | Why |
+|---|---|---|---|
+| common (cost, energy, carbon, alerts, status, risk for a named period) | ~4,600 tokens, 2 LLM calls | **~900 tokens, 1 call** | fast path: no tool list, compact result |
+| anything else | ~4,600 tokens, 2 calls | ~4,000 tokens | period rules written once (1,511 → 1,159 per call); compact results |
+| answers with typographic hyphens | +2,500 tokens (a needless rewrite) | 0 | hyphens and spaces normalised before the number check |
+
+The answer itself takes 1-5 s; the database part is under 50 ms. On the free tier (8,000 tokens a minute) that is
+about 8 common questions a minute instead of 1. In production, a paid tier or a self-hosted model removes the
+per-minute limit, and streaming the answer shows the first words in about a second.
+
+## Performance
+
+Measured by [eval/bench.py](eval/bench.py) on a scratch database (the live data is never touched).
+Setup and full table: [docs/performance.md](docs/performance.md).
+
+| Workload | Result |
+|---|---|
+| 5 meters send the full 4 weeks at once (3,323 batches, 300,778 readings) | 26 s, 0 errors; batch save p50 38 ms, p95 46 ms |
+| everyday tool calls | p50 under 1 ms, p95 under 5 ms |
+| 4-week history (cost per day, hourly kW, savings) | p50 2-49 ms, p95 under 54 ms |
+| raw readings at the raw limit (7 machine-days) | p50 42 ms |
+
+The meters need 5 readings per 40 s; the measured rate is about 11,500 readings per second.
+
+## Taking it to production
+
+The design does not change; the hosting and the edges do.
+
+| Area | Demo today | Production |
+|---|---|---|
+| Database | Postgres + TimescaleDB in Docker | managed Postgres with TimescaleDB (or Timescale Cloud): automatic backups, point-in-time restore, a read replica for the tools |
+| Services | Docker Compose on one machine | the same images on a managed container platform, 2+ replicas behind the gateway, health checks already in place |
+| Secrets | laptop defaults in `docker-compose.yml`, overridden by `.env` | a secrets manager; every password and key from `.env.example` set per environment |
+| Access | gateway key, no logins | TLS and single sign-on at the gateway; acknowledgements tied to the signed-in person |
+| Meters | HTTP batches with per-meter keys | an edge gateway that buffers when the network drops and resends (ingest is already safe to resend to) |
+| Live view | dashboard refreshes every 60 s | server-sent events from ingest when someone needs sub-minute updates |
+| Cache and metrics | in-process, 1 worker | Redis for the tool cache; Prometheus scraping `/metrics` with alerting on ingest gaps |
+| LLM | Groq free tier (8,000 tokens a minute) | a paid tier or a self-hosted model behind the same OpenAI-compatible client (one setting); stream answers to the browser |
+| Quality gate | tests, lint, D5 checks run by hand | CI runs tests, lint, `check_metrics`, `check_tools` and the copilot eval on every change |
+
+At 500 machines (about 1.1 M readings a day) the same design holds: batch inserts, compression and the totals keep
+queries flat. The first changes would be the read replica and the shared cache.
+
+## Security summary
+
+- No secret in the browser or the repository; `.env` is git-ignored and `.env.example` holds names only.
+- Per-meter keys (a wrong key gets 401 before the body is read); per-agent keys; `/metrics` needs the admin key.
+- Least-privilege database roles (above), each tested.
+- Text in questions and tool results is data, never instructions; the eval includes prompt-injection cases.
+
+## Known limits
+
+- **Synthetic data.** The 4 weeks are generated with known events so the checks know the right answer. Risk weights
+  and idle limits are reasoned from standards, not fitted to real failures.
+- **The number check proves origin and unit, not reasoning.** A correct number in a wrong sentence can still pass;
+  the visible trace makes this checkable.
+- **40-second data cannot see** harmonics, sags or bearing wear. The copilot says so and names the sensor needed.
+- **Free LLM tier.** About one question a minute; alert wording is upgraded from template to plain language
+  gradually, using leftover quota only.
+- **Fresh, not pushed.** The dashboard shows "Data up to" and when it last checked; it refreshes every 60 s.
+
+## Repository map
+
+```
+config/          rules and researched facts (site, tariff, thresholds, machines, LLM settings)
+sql/schema.sql   tables, views, compression and retention policies
+services/        gateway, web (React), ingest, tools_api, shared
+tests/           82 tests (pytest)
+eval/            check_metrics, check_tools, run_eval (copilot), bench (speed), questions.yaml
+docs/            explainer, research memo and log, performance report, diagrams
+```
+
+## Demo script
+
+1. `docker compose up -d --build`, then open http://localhost:8080. The Overview shows which machine needs attention.
+2. Click **Cooling pump**: "Act today", the reasons, and current unbalance crossing the limit lines.
+3. Ask "Why is the cooling pump the highest risk machine?" and open "How I got this answer".
+4. Ask "Is the bearing of the cooling pump worn?": out of scope, with the sensor that would be needed.
+5. Alerts: **Mark as handled**.
+6. `python -m services.ingest.cli digest`: the morning report.
+7. Remove `GROQ_API_KEY` and restart: dashboard, alerts and digest still work; the chat says the key is missing.

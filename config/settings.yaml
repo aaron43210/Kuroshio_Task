@@ -1,0 +1,126 @@
+# Plant Copilot settings: every tunable number lives here, never in code.
+# Each value has a one-line reason. Change a value, then run the command named
+# in the comment (rebuild / reprice / realert) so stored totals follow.
+
+timezone: Asia/Dubai            # owner's "day" starts at midnight UAE time (UTC+4, no daylight saving)
+reading_interval_s: 40          # Kuroshio meter interval (task brief)
+bucket_s: 600                   # 10-minute summary piece = 15 readings
+
+filters:                        # chapter 7 of the PRD (changes apply to new batches only)
+  max_batch_rows: 5000          # larger batches get HTTP 413; the sender splits them
+  voltage_max_factor: 1.2       # a phase above 1.2 x nominal cannot be real supply
+  power_max_factor: 1.5         # total kW above 1.5 x rated cannot be drawn
+  power_min_factor: -0.05       # these machines do not export power
+  future_tolerance_s: 120       # clock tolerance: 3 readings
+  too_old_days: 14              # older rows need a deliberate backfill
+  power_mismatch_tolerance: 0.05  # real power may exceed V x I by at most 5 % (meter accuracy)
+  power_mismatch_min_kw: 0.2    # ignore the check at near-zero load (noise)
+  phase_loss_factor: 0.10       # a phase below 10 % of nominal is lost
+  too_close_s: 20               # two readings closer than this are suspicious
+
+summaries:                      # chapter 5 and 8.2 (run: python -m services.ingest.cli rebuild)
+  min_idle_s: 600               # idle periods shorter than 10 min between running are counted as running
+  stuck_min_readings: 15        # 15 identical readings (10 min) = frozen meter = missing data
+  context_s: 1800               # raw context loaded around touched pieces (must be >= min_idle_s)
+  gap_factor: 1.5               # a gap longer than 1.5 x interval breaks a run
+
+router:                         # chapter 6
+  raw_max_machine_days: 7       # raw reads are limited to 1 machine-week (~15,000 rows)
+  max_series_points: 500        # more points than this are summarised before going to the LLM
+  max_range_days: 3660          # refuse ranges longer than ~10 years
+
+shifts:                         # local hours, used by group_by=shift
+  A: [6, 14]
+  B: [14, 22]
+  C: [22, 6]
+
+database:
+  reader_timeout_ms: 500        # tools cannot hog the database
+  sandbox_timeout_ms: 2000      # sql_readonly limit
+  pool_max: 20                  # tools-api connections (60 calls x 8 ms / 20 = 24 ms worst wait)
+
+retention:                      # chapter 4.6
+  compress_after_days: 14
+  drop_raw_after_days: 730
+
+alerts:
+  loop_every_s: 60              # rules run every minute in ingest's background loop
+  recent_window_h: 6            # the loop re-checks the last 6 hours (late data is caught)
+  clock: data                   # data = newest reading is "now" (demo); server = wall clock (production)
+  close_after_min: 30           # an alert closes after 30 minutes without the problem
+  explain_per_cycle: 1          # LLM explanations per minute (template until then); kept low so the chat keeps the Groq per-minute quota
+
+risk:                           # rank_machine_risk points (explainable, not ML)
+  critical_alert: 40
+  warning_alert: 15
+  trend_per_pct_per_week: 10    # current unbalance rising 1 %-point a week adds 10 points
+  data_suspect: -10             # a sensor problem lowers confidence, not risk
+  lookback_days: 7
+  trend_window_days: 14         # days of daily current unbalance used for the trend slope
+  rising_slope_pct_per_week: 0.1   # a slope above this counts as "rising" (below it is noise)
+
+digest:                         # morning report (services/ingest/digest.py): file always; e-mail / webhook when set in .env
+  send_after_local: "07:00"     # plant time; sent once a day for yesterday
+
+savings:                        # estimate_savings default rule
+  switch_off_after_min: 30      # switch an idle machine off after this many minutes
+
+reporting:
+  complete_day_share: 0.99      # a day with >= 99 % observed time counts as complete (carbon gap filling)
+  low_coverage_pct: 95          # below this coverage an answer must say data is missing
+
+api:
+  rate_limit_per_s: 20          # tool calls per second per agent key
+  sandbox_pool_max: 4           # connections for sql_readonly
+  tool_cache_s: 30              # repeat tool calls are served from memory (below the 40 s interval); 0 = off
+
+llm:
+  provider: groq                # any OpenAI-compatible API works: change base_url, key_env, default_model
+  base_url: https://api.groq.com/openai/v1
+  key_env: GROQ_API_KEY         # name of the env variable holding the key (the key is never in a file)
+  model_env: LLM_MODEL          # name of the env variable holding the model id
+  default_model: openai/gpt-oss-120b   # Groq model with tool use; llama-3.3-70b-versatile also works
+  max_tokens: 1500
+  max_retries: 3                # SDK retries 429 rate limits and 5xx with back-off (background alert explanations)
+  chat_max_retries: 0           # the chat fails fast with "busy, try again in N s" instead of waiting 30 s silently
+  chat_reserve_tokens: 8000     # chat first: background alert explanations pause while fewer tokens remain this minute
+  background_daily_tokens: 60000   # alert explanations stop for the day after this (the chat keeps the daily quota)
+  timeout_s: 60
+  max_result_chars: 12000       # a tool result longer than this is cut (Groq tokens-per-minute limits)
+  max_tool_rounds: 8
+  # Tools whose full description goes with every LLM call; the others sit behind one small "more_tools" tool
+  # (about 1,500 fewer tokens per call; the LLM unlocks them when a question needs them)
+  core_tools: [get_plant_status, get_energy_cost, get_alerts, rank_machine_risk, get_data_quality, estimate_savings,
+               get_reference]
+  number_check_retries: 1
+  # Tool results sent to the LLM are compacted (tables, rounded); the number check still uses the full result.
+  # Of each result's provenance block only these keys are sent (the period used and the data notes).
+  result_skip_keys: [explanation]   # alert prose: the LLM cites standard and clause instead (~40 % of an alert list)
+  provenance_for_llm: [range_used, notes, data_as_of, so_far, frozen_readings_excluded, flagged_readings]
+  # Fast path: a common question is routed to one tool by the server, and the LLM makes ONE call with that result
+  # (no tool list sent: about 1,500 tokens instead of 4,600). Anything not matched exactly goes the normal way.
+  # A question is routed only if: exactly one intent matches, no skip word, no digit, and (if needed) one period.
+  fast_path:
+    enabled: true
+    intents:
+      - {tool: get_energy_cost, needs_period: true,
+         words: [cost, costs, spend, spent, bill, energy, kwh, mwh, consumption, consume, consumed, used, use, idle, idling]}
+      - {tool: get_carbon_footprint, needs_period: true, words: [carbon, co2, emission, emissions, footprint, tonnes]}
+      - {tool: get_alerts, needs_period: true, words: [alert, alerts, alarm, alarms]}
+      - {tool: get_plant_status, needs_period: false, words: [status, "right now", "running now"]}
+      - {tool: rank_machine_risk, needs_period: false, words: [risk, riskiest, worry, attention]}
+    # Words that need reasoning, another tool or a careful reading: these questions always use the full tool loop
+    skip_words: [why, how come, compare, compared, than, versus, vs, save, saving, savings, if, would, predict,
+                 forecast, will, next, weekend, week of, change, delete, drop, ignore, missing, gap, offline, quality,
+                 duplicate, harmonic, harmonics, temperature, vibration, bearing, raw, average, peak, maximum, minimum,
+                 share, percent, "%", per day, each day, daily, by day, trend, tariff, standard, rule, between, since,
+                 until, before, after, admin, system, sql, table]
+    # Plain-English period words -> the tools' named periods (longest phrase is matched first)
+    periods: {today: today, yesterday: yesterday, "this week": this_week, "last week": last_week,
+              "this month": this_month, "last month": last_month, "last 7 days": last_7_days,
+              "past 7 days": last_7_days, "last 30 days": last_30_days, "past 30 days": last_30_days}
+  # Answer shape when a question is outside the data (no question is hard-coded; the LLM fills the slots)
+  out_of_scope_template: |
+    That information is out of scope: {what is missing and why, e.g. "40-second electrical readings cannot show bearing wear"}.
+    To answer it you would need: {sensor or data source, from get_reference topic limits_40s, if one applies}.
+    What I can tell you instead: {2-3 related questions this data CAN answer, e.g. current unbalance trend, alerts, energy}.

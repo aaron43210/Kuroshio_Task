@@ -1,0 +1,27 @@
+# Site: Ras Al Khaimah. Researched facts with sources (PRD 11.1, 11.2). Verified 7 Dec 2026.
+site_id: rak
+display_name: Hamra Polymers, Ras Al Khaimah
+utility: Etihad Water and Electricity (EtihadWE)
+currency: AED
+vat_pct: 5                        # shown separately; all costs in this system exclude VAT
+
+tariffs:                          # versioned by date; each day stores the id it used
+  - id: etihadwe_industrial_2024
+    valid_from: "2024-01-01"
+    description: "EtihadWE industrial: 40 fils/kWh flat + 4 fils/kWh surcharge = 0.44 AED/kWh"
+    slabs:
+      - {up_to_kwh: null, rate: 0.40}
+    surcharge_per_kwh: 0.04
+    source: https://etihadwe.ae/en/About/Pages/Tariff.aspx
+    note: "The 26-32 fils incentive applies only above 10,000 MWh/month; this plant uses ~60-120 MWh/month."
+
+emission_factors:
+  - id: ewec_2024
+    valid_from: "2024-01-01"
+    kg_per_kwh: 0.243
+    basis: "location-based Scope 2 (GHG Protocol); EtihadWE buys most power from EWEC"
+    source: "https://ewec.ae/uploads/mediakit/0.58528900%201756278840/Statistical%20Report%202024.pdf"
+
+comparison_factors:               # memo comparison only, never used for totals
+  - {id: dewa_2024, kg_per_kwh: 0.4045, source: "https://feeds.dfm.ae/documents/2025/Mar/11/234e2cf3-a69a-47f0-820e-8a710606a59c/DEWA%20Integrated%20Repo.pdf"}
+  - {id: ember_owid_2024, kg_per_kwh: 0.4675, source: "https://ourworldindata.org/grapher/carbon-intensity-electricity"}

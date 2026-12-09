@@ -1,0 +1,203 @@
+// src/components/ChatPanel.jsx - the copilot on the right: ask in plain words, see which tools answered
+//
+// Each answer shows "How I got this answer": the tools the copilot ran, with their inputs and time,
+// taken from the server's own log (not from the model's words), and whether every number was checked.
+
+import { useEffect, useRef, useState } from 'react';
+import { ask, tool } from '../api.js';
+import { machineById } from '../plant.js';
+import { Icon } from './ui.jsx';
+
+// Plain names for the tools, so the trace reads as steps, not code
+const TOOL_NAMES = {
+  describe_data: 'Looked up what data exists',
+  get_reference: 'Looked up the standards and limits',
+  get_plant_status: 'Checked each machine right now',
+  get_energy_cost: 'Calculated energy and cost',
+  get_carbon_footprint: 'Calculated the carbon footprint',
+  get_alerts: 'Read the alerts',
+  get_data_quality: 'Checked the data quality',
+  rank_machine_risk: 'Ranked machines by risk',
+  estimate_savings: 'Estimated possible savings',
+  compare_periods: 'Compared two periods',
+  query_measures: 'Read the meter values',
+  find_events: 'Searched for events',
+  sql_readonly: 'Ran a read-only database query',
+  more_tools: 'Asked for more specialised tools',
+};
+
+// Starting points for someone who does not know what to ask. Built from the live data (no fixed list):
+// the riskiest machine, the most serious alert, the biggest data gap and the biggest saving.
+async function loadSuggestions() {
+  const [risk, alerts, quality, savings] = await Promise.all([
+    tool('rank_machine_risk', {}),
+    tool('get_alerts', { period: 'all' }),
+    tool('get_data_quality', { period: 'all' }),
+    tool('estimate_savings', { period: 'all' }),
+  ]);
+  const out = [];
+  const top = risk.ranking.find(r => r.score > 0);
+  if (top) out.push('Why is the ' + machineById(top.machine).name.toLowerCase() + ' the highest risk machine?');
+
+  const rank = { critical: 0, warning: 1, info: 2 };
+  const worst = [...alerts.alerts].sort((a, b) => rank[a.severity] - rank[b.severity] || b.from.localeCompare(a.from))
+    .find(a => !top || a.machine !== top.machine);
+  if (worst) {
+    out.push('What does the ' + worst.rule.replace(/_/g, ' ') + ' alert on the ' + machineById(worst.machine).name.toLowerCase() +
+      ' on ' + worst.from.slice(0, 10) + ' mean?');
+  }
+
+  let gap = null;
+  for (const [machine, windows] of Object.entries(quality.missing_windows)) {
+    for (const w of windows) if (!gap || w.hours > gap.hours) gap = { machine, ...w };
+  }
+  if (gap) out.push('Why is ' + machineById(gap.machine).name.toLowerCase() + ' data missing on ' + gap.from.slice(0, 10) + '?');
+
+  const best = [...savings.rows].sort((a, b) => b.annualised_aed - a.annualised_aed)[0];
+  if (best && best.annualised_aed > 0) {
+    out.push('How much could we save by switching off the ' + machineById(best.machine).name.toLowerCase() + ' when it is idle?');
+  }
+  return out;
+}
+
+
+export default function ChatPanel() {
+  // Open beside the page on a wide screen; on a tablet or phone it would cover the page, so start closed
+  const [open, setOpen] = useState(() => window.matchMedia('(min-width: 1101px)').matches);
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [suggestions, setSuggestions] = useState([]);
+  const bodyRef = useRef(null);
+
+  useEffect(() => {
+    loadSuggestions().then(setSuggestions).catch(() => setSuggestions([]));
+  }, []);
+
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+  }, [messages, busy]);
+
+  async function send(question) {
+    const q = question.trim();
+    if (!q || busy) return;
+    // History for the server: earlier questions and answers only (not traces or errors)
+    const history = messages.filter(m => !m.error).map(m => ({ role: m.role, content: m.content }));
+    setMessages(prev => [...prev, { role: 'user', content: q }]);
+    setText('');
+    setBusy(true);
+    try {
+      const result = await ask(q, history);
+      setMessages(prev => [...prev, { role: 'assistant', content: result.answer, tools: result.tools,
+        check: result.number_check, ms: result.duration_ms }]);
+    } catch (error) {
+      let message = error.message;
+      if (error.status === 503 && /key/i.test(message)) {
+        message = 'The chat is not switched on: add GROQ_API_KEY to the .env file and restart. The dashboard still works without it.';
+      }
+      setMessages(prev => [...prev, { role: 'assistant', content: message, error: true }]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onKey(event) {
+    // Enter sends; Shift + Enter starts a new line
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      send(text);
+    }
+  }
+
+  if (!open) {
+    return (
+      <aside className="chat closed" aria-label="Copilot chat (closed)">
+        <div className="chat-head">
+          <button type="button" className="icon-btn" onClick={() => setOpen(true)} title="Open the copilot chat"
+            aria-label="Open the copilot chat"><Icon name="chat" /></button>
+        </div>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="chat" aria-label="Copilot chat">
+      <div className="chat-head">
+        <div>
+          <div className="chat-title"><Icon name="chat" />Ask the copilot</div>
+          <div className="chat-sub">Answers come from your meter data, with every step shown</div>
+        </div>
+        <button type="button" className="icon-btn" onClick={() => setOpen(false)} title="Close"
+          aria-label="Close the chat"><Icon name="close" size={14} /></button>
+      </div>
+
+      <div className="chat-body" ref={bodyRef} aria-live="polite">
+        {messages.length === 0 && (
+          <>
+            <p className="chat-intro">Ask anything about your machines, electricity, costs, alerts or data, in your own
+              words.{suggestions.length > 0 && ' Not sure where to start? These come from what is in your data now:'}</p>
+            <div className="chips">
+              {suggestions.map(q => <button key={q} type="button" className="chip" onClick={() => send(q)}>{q}</button>)}
+            </div>
+          </>
+        )}
+
+        {messages.map((m, k) => (m.role === 'user'
+          ? <div key={k} className="msg user">{m.content}</div>
+          : (
+            <div key={k} className={'msg bot' + (m.error ? ' error' : '')}>
+              <RichText text={m.content} />
+              {m.tools && <Trace tools={m.tools} check={m.check} ms={m.ms} />}
+            </div>
+          )))}
+
+        {busy && <div className="typing">Working on it: reading your data...</div>}
+      </div>
+
+      <form className="chat-form" onSubmit={e => { e.preventDefault(); send(text); }}>
+        <textarea className="chat-input" rows={1} maxLength={2000} value={text} placeholder="Type a question..."
+          onChange={e => setText(e.target.value)} onKeyDown={onKey} aria-label="Your question" />
+        <button type="submit" className="btn primary" disabled={busy || !text.trim()} aria-label="Send">
+          <Icon name="send" size={14} />
+        </button>
+      </form>
+    </aside>
+  );
+}
+
+function Trace({ tools, check, ms }) {
+  const checkText = {
+    pass: 'Every number was matched to the data.',
+    retried: 'Every number was matched to the data (after one correction).',
+    warning: 'Some numbers could not be matched to the data: treat them with care.',
+    tool_results: 'The AI was busy: these are the database results as they are, without a written explanation.',
+  };
+  return (
+    <details className="trace">
+      <summary>How I got this answer ({tools.length} step{tools.length === 1 ? '' : 's'}, {(ms / 1000).toFixed(1)} s)</summary>
+      {tools.length === 0 && <div className="trace-step">No data was needed for this answer.</div>}
+      {tools.map((t, k) => (
+        <div key={k} className="trace-step">
+          <div><strong>{k + 1}. {TOOL_NAMES[t.tool] || t.tool}</strong> {t.ok ? '' : '(refused: ' + t.error + ')'}</div>
+          <code>{t.tool}({JSON.stringify(t.input)}) - {t.ms} ms</code>
+        </div>
+      ))}
+      <div className={'check badge ' + (check === 'warning' ? 'warning' : 'good')}>{checkText[check] || check}</div>
+    </details>
+  );
+}
+
+// Light formatting of the answer: **bold** and "- " list lines; everything else is plain text (no HTML injection)
+function RichText({ text }) {
+  return (
+    <>
+      {text.split('\n').map((line, k) => {
+        const isItem = /^\s*[-*]\s+/.test(line);
+        const body = isItem ? line.replace(/^\s*[-*]\s+/, '') : line;
+        const parts = body.split(/(\*\*[^*]+\*\*)/g).map((p, j) => (
+          p.startsWith('**') && p.endsWith('**') ? <strong key={j}>{p.slice(2, -2)}</strong> : <span key={j}>{p}</span>));
+        return <div key={k} style={isItem ? { paddingLeft: 12, textIndent: -10 } : undefined}>{isItem ? '- ' : ''}{parts}{line === '' ? ' ' : ''}</div>;
+      })}
+    </>
+  );
+}

@@ -1,0 +1,98 @@
+# Plant Copilot: postgres, ingest, tools-api + nginx gateway (PRD chapter 2). One command: docker compose up
+# The React frontend (web) is added last.
+# Local defaults below are for a laptop only. Real secrets go in .env (never committed).
+
+x-app-env: &app-env
+  SITE: ${SITE:-rak}
+  OWNER_URL: postgresql://plant_owner:${POSTGRES_PASSWORD:-local-dev-only}@postgres:5432/plant   # schema + roles only
+  DATABASE_URL: postgresql://plant_writer:${WRITER_PASSWORD:-local-writer-only}@postgres:5432/plant
+  READER_URL: postgresql://copilot_reader:${READER_PASSWORD:-local-reader-only}@postgres:5432/plant
+  SANDBOX_URL: postgresql://copilot_sandbox:${SANDBOX_PASSWORD:-local-sandbox-only}@postgres:5432/plant
+  ACK_URL: postgresql://copilot_ack:${ACK_PASSWORD:-local-ack-only}@postgres:5432/plant
+  WRITER_PASSWORD: ${WRITER_PASSWORD:-local-writer-only}
+  READER_PASSWORD: ${READER_PASSWORD:-local-reader-only}
+  SANDBOX_PASSWORD: ${SANDBOX_PASSWORD:-local-sandbox-only}
+  ACK_PASSWORD: ${ACK_PASSWORD:-local-ack-only}
+  ADMIN_KEY: ${ADMIN_KEY:-local-admin-key}
+  METER_KEYS: ${METER_KEYS:-extrusion_line:local-m1,chiller:local-m2,cooling_pump:local-m3,hydraulic_press:local-m4,air_compressor:local-m5}
+  AGENT_KEYS: ${AGENT_KEYS:-web:local-web-key:sql,eval:local-eval-key:sql,outside:local-agent-key:nosql}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
+
+services:
+  postgres:
+    image: timescale/timescaledb:2.17.2-pg16        # pinned
+    restart: always
+    stop_grace_period: 60s                          # let Postgres finish writing before stop
+    environment:
+      POSTGRES_USER: plant_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+      POSTGRES_DB: plant
+    command: ["postgres", "-c", "fsync=on", "-c", "synchronous_commit=on", "-c", "full_page_writes=on",
+              "-c", "shared_buffers=512MB", "-c", "max_connections=100"]
+    volumes:
+      - ${DATA_DIR:-./data}/pg:/var/lib/postgresql/data   # data lives on the disk, never in the container
+    ports:
+      - "127.0.0.1:${PG_HOST_PORT:-5433}:5432"      # localhost only (tests, psql)
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "plant_owner", "-d", "plant"]
+      interval: 5s
+      retries: 20
+
+  ingest:
+    build: .
+    restart: always
+    command: ["uvicorn", "services.ingest.main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1"]
+    environment:
+      <<: *app-env
+      DASHBOARD_URL: ${DASHBOARD_URL:-http://localhost:8080}   # link in the morning digest
+      SMTP_HOST: ${SMTP_HOST:-}                                # digest e-mail (optional)
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      DIGEST_FROM: ${DIGEST_FROM:-}
+      DIGEST_TO: ${DIGEST_TO:-}
+      DIGEST_WEBHOOK_URL: ${DIGEST_WEBHOOK_URL:-}              # Slack / Teams / WhatsApp gateway (optional)
+    volumes:
+      - ${DATA_DIR:-./data}/digests:/app/data/digests
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      retries: 10
+
+  seed:                                             # one-shot: generate + load 4 weeks if the database is empty
+    build: .
+    restart: "no"
+    command: ["python", "-m", "services.ingest.cli", "seed"]
+    environment:
+      <<: *app-env
+      INGEST_URL: http://ingest:8001
+    volumes:
+      - ${DATA_DIR:-./data}/generated:/app/data/generated
+    depends_on:
+      ingest: {condition: service_healthy}
+
+  tools-api:
+    build: .
+    restart: always
+    command: ["uvicorn", "services.tools_api.main:app", "--host", "0.0.0.0", "--port", "8002", "--workers", "1"]
+    environment: *app-env
+    depends_on:
+      ingest: {condition: service_healthy}           # ingest creates the schema and roles first
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 10s
+      retries: 10
+
+  gateway:                                          # nginx reverse proxy: the one public entry point
+    build:                                          # nginx + the built React dashboard
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    environment:
+      WEB_AGENT_KEY: ${WEB_AGENT_KEY:-local-web-key}  # added by nginx to dashboard requests; must equal 'web' in AGENT_KEYS
+    restart: always
+    ports:
+      - "${GATEWAY_PORT:-8080}:80"
+    depends_on: [ingest, tools-api]

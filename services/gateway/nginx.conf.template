@@ -1,0 +1,65 @@
+# Gateway (nginx reverse proxy), local version: plain HTTP on port 80.
+# Routes: / -> React dashboard, /ingest -> ingest service, /api/ -> tools-api (prefix removed).
+#
+# This file is a template: at start the nginx image replaces ${WEB_AGENT_KEY} with the environment value
+# (only variables that are set are replaced, so nginx's own $variables stay). The key never reaches the browser.
+events {}
+
+http {
+    include /etc/nginx/mime.types;        # .js as JavaScript, .css as CSS (browsers refuse text/plain modules)
+    default_type application/octet-stream;
+    resolver 127.0.0.11 valid=10s;     # Docker DNS: re-resolve services after a container is recreated
+    client_max_body_size 5m;            # a 5,000-row batch is about 1.5 MB of JSON
+    proxy_read_timeout 120s;            # a chat answer can take tens of seconds (LLM)
+
+    # Dashboard requests carry no key: the gateway adds the web key. An agent that sends its own key keeps it
+    # (its own name, rate limit and SQL permission in tools-api).
+    map $http_x_api_key $agent_key {
+        ""      "${WEB_AGENT_KEY}";
+        default $http_x_api_key;
+    }
+    # Chat calls the paid LLM: at most 10 questions a minute per browser address (bursts of 5 queue)
+    limit_req_zone $binary_remote_addr zone=chat:1m rate=10r/m;
+    limit_req_status 429;
+
+    server {
+        listen 80;
+
+        location = /ingest/metrics {             # admin key checked by the ingest service
+            set $ingest http://ingest:8001;
+            rewrite ^ /metrics break;
+            proxy_pass $ingest;
+        }
+        location /ingest {
+            set $ingest http://ingest:8001;      # a variable makes nginx resolve per request, not once at start
+            proxy_pass $ingest;
+            proxy_set_header X-Forwarded-For $remote_addr;
+        }
+        location = /api/chat {
+            limit_req zone=chat burst=5;
+            set $tools http://tools-api:8002;
+            rewrite ^/api/(.*)$ /$1 break;
+            proxy_pass $tools;
+            proxy_set_header X-API-Key $agent_key;
+            proxy_set_header X-Forwarded-For $remote_addr;
+        }
+        location /api/ {
+            set $tools http://tools-api:8002;
+            rewrite ^/api/(.*)$ /$1 break;       # remove the /api prefix
+            proxy_pass $tools;
+            proxy_set_header X-API-Key $agent_key;
+            proxy_set_header X-Forwarded-For $remote_addr;
+        }
+        location / {                             # the React dashboard (single-page app)
+            root /usr/share/nginx/html;
+            try_files $uri /index.html;          # unknown paths (/machines/chiller) load the app
+        }
+        location /assets/ {                      # file names carry a content hash: cache for a year
+            root /usr/share/nginx/html;
+            add_header Cache-Control "public, max-age=31536000, immutable";
+        }
+        location = /health {
+            return 200 'ok';
+        }
+    }
+}

@@ -1,0 +1,19 @@
+# Runtime data (database, generated dataset, digests) and secrets
+data/
+.env
+
+# Python and tool caches (regenerated automatically)
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Frontend dependencies and build output
+services/web/node_modules/
+services/web/dist/
+
+# Local editor and assistant settings
+.claude/
+
+# The company's task brief (not ours to publish)
+docs/Kuroshio-AI-Take-Home-Task-B.pdf

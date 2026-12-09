@@ -1,0 +1,48 @@
+# Test-data scenario (PRD 7.5 and 8.1). Times are local (Asia/Dubai).
+# The generator writes known true values to data/generated/ground_truth.json.
+seed: 42
+start: "2026-11-09"               # a Monday
+days: 28                          # 4 weeks -> 28 x 2,160 x 5 = 302,400 readings
+batch_minutes: 60                 # the meter gateway sends one batch per machine per hour
+
+events:
+  supply_unbalance:               # cause = supply: all machines at once
+    day: "2026-11-17"
+    from: "10:00"
+    to: "13:00"
+    phase_dev_pct: [2.5, -2.0, -0.5]
+  developing_imbalance:           # cause = machine: pump current unbalance grows, voltage stays balanced
+    machine: cooling_pump
+    begin_day: "2026-11-19"
+    start_pct: 1.0
+    end_pct: 14.0                 # reached on the last day
+  meter_outage:                   # task requirement: rows really missing
+    machine: air_compressor
+    from: "2026-11-25 14:00"
+    to: "2026-11-26 08:00"        # 18 hours
+  frozen_meter:
+    machine: hydraulic_press
+    from: "2026-11-19 10:00"
+    to: "2026-11-19 11:00"
+  wrong_ct:                       # L2 current channel reads 40 % of true -> P > V x I
+    machine: chiller
+    from: "2026-11-23 09:00"
+    to: "2026-11-23 12:00"
+    i_l2_factor: 0.4
+  clock_drift:
+    machine: air_compressor
+    from: "2026-12-02 08:00"
+    to: "2026-12-02 10:00"
+    offset_s: 180
+  duplicate_flood:
+    machine: chiller
+    from: "2026-11-12 14:00"
+    to: "2026-11-12 16:00"
+    copies: 3
+  late_batch:                     # day 3 of the press delivered on day 10
+    machine: hydraulic_press
+    day: "2026-11-11"
+    delivered: "2026-11-18 00:30"
+  bad_rows:                       # one row for every refusal code, on this machine and day
+    machine: extrusion_line
+    day: "2026-11-20"

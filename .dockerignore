@@ -1,0 +1,8 @@
+# Keep the build context small and secret-free
+data/
+.env
+**/__pycache__/
+**/.pytest_cache/
+services/web/node_modules/
+services/web/dist/
+docs/

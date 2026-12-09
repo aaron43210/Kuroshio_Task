@@ -1,0 +1,35 @@
+# Researched reference facts served by the get_reference tool (PRD 11.3-11.5). Verified 7 Dec 2026.
+
+standards:
+  - limit: "Voltage unbalance at the motor <= 1 %; derate above that"
+    standard: "NEMA MG-1 14.36 (via US DOE Motor Systems Tip Sheet 7)"
+    source: https://www.energy.gov/sites/prod/files/2014/04/f15/eliminate_voltage_unbalanced_motor_systemts7.pdf
+  - limit: "Negative-sequence voltage <= 1 % long term, <= 1.5 % for a few minutes"
+    standard: "IEC 60034-1:2010 clause 7.2.1.1"
+    source: https://law.resource.org/pub/us/cfr/ibr/inc/iec/iec.60034-1.2010.pdf
+  - limit: "Operation above 5 % voltage unbalance not recommended"
+    standard: "NEMA MG-1 14.36 (ABB technical note)"
+    source: https://library.e.abb.com/public/772bbffb5d6f41ffb88fc5d9da927dfd/LVD-EOTKN113U-EN_Three_Phase_Voltage_Imbalance_A.pdf
+  - limit: "Supply voltage unbalance <= 2 % (95 % of 10-minute values in a week)"
+    standard: "EN 50160 / ADDC ER10"
+    source: https://phasetophase.nl/book/book_2_11.html
+  - limit: "Current unbalance is 6-10x voltage unbalance; <= 10 % is guidance, not a standard"
+    standard: "US DOE Tip Sheet 7; EASA"
+    source: https://www.pumpsandsystems.com/roi-motor-maintenance-measurements
+  - limit: "PVUR (no phase angles) agrees with NEMA/IEC definitions below 5 %"
+    standard: "Girigoudar, Molzahn, Roald 2019"
+    source: https://molzahn.github.io/pubs/girigoudar_molzahn_roald-2019.pdf
+
+limits_40s:                       # what 40-second readings cannot detect
+  - {cannot_detect: "Inrush current, voltage sags and swells", why: "they last milliseconds to seconds", sensor_needed: "power-quality analyser (EN 50160 class A)"}
+  - {cannot_detect: "Harmonics and flicker", why: "need waveform data", sensor_needed: "power-quality analyser with harmonic analysis"}
+  - {cannot_detect: "Bearing faults and misalignment", why: "need vibration data (ISO 20816-3 rates overall severity; bearing diagnosis needs envelope analysis)", sensor_needed: "vibration sensor on the motor"}
+  - {cannot_detect: "Broken rotor bars", why: "need fast current sampling (motor current signature analysis)", sensor_needed: "high-rate current sampling (kHz)"}
+  - {cannot_detect: "Motor or winding temperature", why: "not measured electrically", sensor_needed: "temperature sensor (PT100 / thermal camera)"}
+  - {cannot_detect: "Anything shorter than about 80 s", why: "an event needs at least two readings", sensor_needed: "a faster meter interval"}
+  - {cannot_detect: "Product output, scrap, pressure or flow", why: "process values are not electrical", sensor_needed: "process instruments / MES data"}
+
+not_found:                        # honest gaps of the research (memo section 6)
+  - "EtihadWE incentive band details and the effective date of the 40-fils rate"
+  - "Any demand (kW) or meter charge for RAK industrial customers"
+  - "A RAK-specific grid emission factor (EWEC used because EtihadWE buys most power from EWEC)"

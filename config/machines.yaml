@@ -1,0 +1,56 @@
+# The five machines of Hamra Polymers (fictional) and how each one's state is decided.
+# Rated kW and idle bands are assumptions from the research memo (PRD 11.4).
+# State rule per reading:  total kW < off_below_kw            -> off
+#                          off_below_kw <= kW < run_above_kw  -> idle
+#                          kW >= run_above_kw                 -> running
+# depends_on: the machine is "idle" whenever it is on but its leader is not running.
+
+nominal_voltage_v: 230          # UAE LV supply 400/230 V, phase-to-neutral
+
+machines:
+  extrusion_line:
+    display_name: Extrusion line
+    role: melts plastic and pushes it into shape   # plain words for the owner
+    rated_kw: 110
+    off_below_kw: 3.0
+    run_above_kw: 38.5          # 35 % of rated: heaters holding, screw stopped = idle (15-35 %)
+    idle_rule: "15 to 35 % of rated: barrel heaters holding temperature, screw stopped (assumption)"
+    aliases: [extruder, extrusion, line, extrusion line]
+    installed_at: "2026-01-01"
+  chiller:
+    display_name: Chiller
+    role: cools the water used by the line   # plain words for the owner
+    rated_kw: 75
+    off_below_kw: 2.0
+    run_above_kw: 18.75         # 25 % of rated: fans and pump on, compressor off = idle (10-25 %)
+    idle_rule: "10 to 25 % of rated: fans and pump on, compressor off (assumption)"
+    aliases: [chiller unit, water chiller]
+    installed_at: "2026-01-01"
+  cooling_pump:
+    display_name: Cooling pump
+    role: moves cooling water to the line   # plain words for the owner
+    rated_kw: 22
+    off_below_kw: 1.0
+    run_above_kw: 1.0           # any load counts as "on"; idle comes from depends_on
+    depends_on: extrusion_line
+    idle_rule: "running while the extrusion line is not running (Tangram process-cooling logic)"
+    aliases: [pump, cooling water pump]
+    installed_at: "2026-01-01"
+  hydraulic_press:
+    display_name: Hydraulic press
+    role: presses and forms parts   # plain words for the owner
+    rated_kw: 45
+    off_below_kw: 2.0
+    run_above_kw: 18.0          # 40 % of rated: hydraulic pump on, no stroke = idle (20-40 %)
+    idle_rule: "20 to 40 % of rated: hydraulic pump on, no stroke (assumption)"
+    aliases: [press, hydraulic, moulding press]
+    installed_at: "2026-01-01"
+  air_compressor:
+    display_name: Air compressor
+    role: makes compressed air for tools   # plain words for the owner
+    rated_kw: 37
+    off_below_kw: 2.0
+    run_above_kw: 12.95         # 35 % of rated: unloaded = idle (DOE: unloaded draws 15-35 %)
+    idle_rule: "15 to 35 % of rated: running unloaded (DOE Compressed Air Sourcebook)"
+    aliases: [compressor, air, screw compressor]
+    installed_at: "2026-01-01"

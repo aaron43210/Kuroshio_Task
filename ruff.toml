@@ -1,0 +1,16 @@
+# Lint rules for the whole repo (run: python -m ruff check .)
+line-length = 130
+target-version = "py311"
+
+[lint]
+# pyflakes, pycodestyle, import order, bugbear, pyupgrade, comprehensions, simplify, timezone-aware datetimes,
+# and ruff's own checks (RUF)
+select = ["F", "E", "W", "I", "B", "UP", "C4", "SIM", "DTZ", "RUF"]
+# House style (plain, teachable code): nested ifs and full if/else blocks are kept where each step reads on its own
+#   SIM102 - collapsible nested if;  SIM108 - if/else block that could be a one-line ternary
+ignore = ["SIM102", "SIM108"]
+
+[lint.per-file-ignores]
+# FastAPI's Body()/Depends() defaults are the framework's documented pattern
+"services/tools_api/main.py" = ["B008"]
+"services/ingest/main.py" = ["B008"]
