@@ -165,6 +165,7 @@ CREATE OR REPLACE VIEW v_quality AS
            a.n_stuck, a.n_duplicate, a.n_rejected
     FROM agg_10m a;
 
--- 11. Retention (PRD 4.6). Policies are jobs inside TimescaleDB; nothing outside has to run them.
-SELECT add_compression_policy('readings', INTERVAL '14 days', if_not_exists => TRUE);
-SELECT add_retention_policy('readings', INTERVAL '730 days', if_not_exists => TRUE);
+-- 11. Chunk sizes, compression and retention (PRD 4.6) come from config/settings.yaml retention: migrate() in
+--     services/ingest/store.py applies them on every start (apply_storage). They are jobs inside TimescaleDB.
+-- Plant-wide day questions ("all machines, last month") read by day; the primary key starts with machine_id.
+CREATE INDEX IF NOT EXISTS agg_day_day ON agg_day (day);

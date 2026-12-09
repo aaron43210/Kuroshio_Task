@@ -40,6 +40,27 @@ READING_COLUMNS = ['ts', *maths.VALUE_KEYS, 'qflags']
 
 # database set-up (schema, roles, grants) - safe to run at every start
 
+def apply_storage(cur, cfg):
+    """Purpose: chunk sizes, compression and retention from config/settings.yaml retention (no fixed values in SQL).
+    readings: weekly chunks, compressed per machine after N days, dropped after M days.
+    agg_10m: monthly chunks, compressed after N days (late data is still accepted: compressed rows can be updated).
+    Policies are removed and added again, so a changed setting takes effect on the next start."""
+    keep = cfg.settings['retention']
+    days = lambda n: str(int(n)) + ' days'                       # noqa: E731 (one-line helper)
+    cur.execute("SELECT set_chunk_time_interval('readings', %s::interval)", (days(keep['raw_chunk_days']),))
+    cur.execute("SELECT create_hypertable('agg_10m', by_range('bucket_start', %s::interval), if_not_exists => TRUE, "
+                "migrate_data => TRUE)", (days(keep['agg_10m_chunk_days']),))
+    cur.execute("SELECT set_chunk_time_interval('agg_10m', %s::interval)", (days(keep['agg_10m_chunk_days']),))
+    cur.execute("ALTER TABLE agg_10m SET (timescaledb.compress, timescaledb.compress_segmentby = 'machine_id', "
+                "timescaledb.compress_orderby = 'bucket_start')")
+    policies = [('compression', 'readings', keep['compress_after_days']),
+                ('retention', 'readings', keep['drop_raw_after_days']),
+                ('compression', 'agg_10m', keep['agg_10m_compress_after_days'])]
+    for kind, table, after in policies:
+        cur.execute(sql.SQL('SELECT remove_{}_policy(%s, if_exists => TRUE)').format(sql.SQL(kind)), (table,))
+        cur.execute(sql.SQL('SELECT add_{}_policy(%s, %s::interval)').format(sql.SQL(kind)), (table, days(after)))
+
+
 def migrate(conn, cfg):
     """Purpose: create tables, views, roles and grants; warn if rules changed since the last rebuild.
     Arguments: conn - owner connection (OWNER_URL); cfg - Config.
@@ -50,6 +71,7 @@ def migrate(conn, cfg):
         schema_sql = file.read()
     with conn.cursor() as cur:
         cur.execute(schema_sql)
+        apply_storage(cur, cfg)
 
         # Roles: tools read only (500 ms limit); sandbox reads 5 views only (2 s limit)
         roles = [('copilot_reader', 'READER_PASSWORD', cfg.settings['database']['reader_timeout_ms']),

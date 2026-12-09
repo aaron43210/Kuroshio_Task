@@ -17,7 +17,7 @@ All numbers below were measured on this repository, on 2026-12-09, on a laptop w
 |---|---|---|
 | Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
 | Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
-| Unit and integration tests | **113 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
+| Unit and integration tests | **126 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
 | Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
 | Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
 | Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
@@ -60,7 +60,6 @@ flowchart LR
     ingest["ingest<br/>save, summarise,<br/>alert loop, digest"] -->|writer role| pg[("Postgres 16<br/>TimescaleDB")]
     tools -->|read-only role| pg
     tools -->|tool calls| llm["LLM (Groq)<br/>OpenAI-compatible"]
-    ingest -->|alert wording<br/>leftover quota only| llm
     ingest -->|morning report| out["file / e-mail / webhook"]
 ```
 
@@ -83,7 +82,7 @@ the data is small (about 11,000 readings a day), and a wrong number told confide
 
 ### 1. Tools compute, the LLM only explains
 
-The LLM is offered 14 tested tools (cost, carbon, alerts, risk, data quality, savings, reports, comparisons, measures, events).
+The LLM is offered 15 tested tools (cost, carbon, alerts, risk, data quality, savings, reports, comparisons, measures, events).
 It chooses one; the server runs it; the LLM words the result. Then the **number check** compares every number in the
 answer with the tool results, by value **and unit kind** ("40 %" fails if the tool said "40 risk points"). One retry,
 then a visible warning.
@@ -104,7 +103,9 @@ Postgres 16 with TimescaleDB holds three layers:
 
 Each batch is saved **and** its 10-minute, day and month totals are recomputed from the raw readings **in one
 transaction**. Totals are recomputed, never incremented, so a retry can never double-count. Readings are split into
-weekly chunks, compressed after 14 days and kept 2 years, all by TimescaleDB policies.
+weekly chunks, compressed per machine after 14 days and kept 2 years; `agg_10m` is split into monthly chunks and
+compressed after 90 days (a late reading can still update it). All of these come from `retention:` in
+`config/settings.yaml` and run as TimescaleDB jobs. Plant-wide questions use time indexes on both totals tables.
 
 ### 3. Honest data handling
 
@@ -213,7 +214,7 @@ When each becomes worth adding:
 | Risk = explainable points (critical alert 40, warning 15, rising trend 10) | the owner sees *why* a machine ranks first | weights are judgement, not fitted to real failures |
 | Idle cost at the **marginal** tariff | switching off saves the last kWh, not the average one | one more concept to explain |
 | Fast path from word lists in config | common questions cost ~900 tokens instead of 4,600 | the lists need upkeep; unmatched questions simply take the normal loop |
-| Chat first on the LLM quota | the owner's questions are never starved by background work | alert wording upgrades from template text slowly on the free tier |
+| Only the chat uses the LLM | the owner's questions are never starved by background work | alert text is the code's template wording (same facts and standard) |
 | Local only, Docker Compose | one command on a laptop, as the brief asks | no cloud set-up in this repo (see Taking it to production) |
 
 ## Opening a plant in Dubai
@@ -253,7 +254,7 @@ against a real bill.
 | D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
 | D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
 | D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
-| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator | **113 pass** |
+| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings | **126 pass** |
 
 Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
 through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
@@ -269,13 +270,21 @@ Measured on 2026-12-09 (token counts calibrated against the provider's own usage
 
 | Question type | Before | Now | Why |
 |---|---|---|---|
-| common (cost, energy, carbon, alerts, status, risk, report for a named period) | ~4,600 tokens, 2 LLM calls | **~900 tokens, 1 call** | fast path: no tool list, compact result |
+| common (cost, energy, carbon, alerts, status, risk, health, savings, data coverage, report for a named period) | ~4,600 tokens, 2 LLM calls | **~900 tokens, 1 call** | fast path: no tool list, compact result |
 | anything else | ~4,600 tokens, 2 calls | ~4,000 tokens | period rules written once (1,511 → 1,159 per call); compact results |
 | answers with typographic hyphens | +2,500 tokens (a needless rewrite) | 0 | hyphens and spaces normalised before the number check |
 
 The answer itself takes 1-5 s; the database part is under 50 ms. On the free tier (8,000 tokens a minute) that is
 about 8 common questions a minute instead of 1. In production, a paid tier or a self-hosted model removes the
-per-minute limit, and streaming the answer shows the first words in about a second.
+per-minute limit.
+
+What makes it feel faster:
+- **Streaming** (`POST /chat/stream`, used by the dashboard): the steps and then the words appear as they come,
+  instead of after the whole answer. The number check still runs on the full text; if it sends the answer back for
+  a rewrite, the shown text is cleared and replaced. Only the final answer is the checked one.
+- **Parallel tools:** the tools the LLM asks for in one turn run at the same time (`llm.parallel_tools`).
+- **Optional fast model:** `LLM_FAST_MODEL` in `.env` words fast-path answers (one given result) with a smaller model.
+- **Shorter tool list:** the hidden tools are listed by name and a few words only.
 
 ## Performance
 
@@ -324,17 +333,17 @@ queries flat. The first changes would be the read replica and the shared cache.
 - **The number check proves origin and unit, not reasoning.** A correct number in a wrong sentence can still pass;
   the visible trace makes this checkable.
 - **40-second data cannot see** harmonics, sags or bearing wear. The copilot says so and names the sensor needed.
-- **Free LLM tier.** About one question a minute; alert wording is upgraded from template to plain language
-  gradually, using leftover quota only.
-- **Fresh, not pushed.** The dashboard shows "Data up to" and when it last checked; it refreshes every 60 s.
+- **Free LLM tier.** About one question a minute. Only the chat uses the LLM: alert text comes from code
+  (`alerts.llm_explanations: false`), because background rewording used up the daily quota the chat needs.
+- **Fresh, not pushed.** The dashboard shows "Data up to" and when it last checked; it refreshes every 10 s.
 
 ## Repository map
 
 ```
 config/          rules and researched facts (site, tariff, thresholds, machines, LLM settings)
-sql/schema.sql   tables, views, compression and retention policies
+sql/schema.sql   tables, views and indexes (chunk sizes, compression and retention come from settings.yaml)
 services/        gateway, web (React), ingest, tools_api, shared
-tests/           113 tests (pytest)
+tests/           126 tests (pytest)
 eval/            check_metrics, check_tools, run_eval (copilot), bench (speed), questions.yaml
 docs/            explainer, research memo and log, performance report, diagrams
 ```

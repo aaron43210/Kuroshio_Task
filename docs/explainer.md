@@ -74,7 +74,7 @@ Picture: [data_flow.png](data_flow.png). Database picture: [db_design.png](db_de
 | *Microservices* with one job each | gateway, ingest, tools-api and the dashboard are separate programs | `services/*/main.py`, one container each |
 | Separate write path and read path (*CQRS* style) | saving data and answering questions never block each other | ingest writes; tools-api reads through a read-only role |
 | *Single source of truth* | one set of tools for dashboard, chat and report | `services/tools_api/tools.py` |
-| *Time-series database* | a database built for readings over time | PostgreSQL 16 + TimescaleDB *hypertable*, 7-day chunks, compressed after 14 days |
+| *Time-series database* | a database built for readings over time | PostgreSQL 16 + TimescaleDB *hypertable*, 7-day chunks, compressed after 14 days; 10-minute totals in monthly chunks (all set in settings.yaml) |
 | *Pre-aggregation* | totals are kept ready, so pages load fast | 10-minute and daily summary tables; every page under 100 ms |
 | *Idempotent ingest* with *ACID transactions* | resends and crashes cannot corrupt totals | primary key (machine, time); one transaction per batch |
 | *Least privilege* | each part can do only what it must | 4 database roles; the AI's role cannot write anything |
@@ -114,7 +114,7 @@ side by side (*horizontal scaling*).
 |---|---|
 | Stored totals against an independent pandas calculation | 14 / 14 |
 | Every tool, every machine and period, against pandas | 1,062 / 1,062 |
-| Unit tests | 113 pass |
+| Unit tests | 126 pass |
 | AI questions with known answers, plus must-refuse questions | EVAL_LINE |
 
 ## 10. Honest limits

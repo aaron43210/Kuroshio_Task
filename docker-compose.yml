@@ -18,6 +18,7 @@ x-app-env: &app-env
   AGENT_KEYS: ${AGENT_KEYS:-web:local-web-key:sql,eval:local-eval-key:sql,outside:local-agent-key:nosql}
   GROQ_API_KEY: ${GROQ_API_KEY:-}
   LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
+  LLM_FAST_MODEL: ${LLM_FAST_MODEL:-}            # optional faster model for fast-path answers
 
 services:
   postgres:

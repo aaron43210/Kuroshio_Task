@@ -19,3 +19,16 @@ def test_background_pauses_only_when_quota_is_below_the_chat_reserve():
     assert llm.background_pause_s(cfg, plenty) == 0
     assert llm.background_pause_s(cfg, low) == 20.0
     assert llm.background_pause_s(cfg, {}) == 0                  # provider without headers: no pause
+
+
+def test_alert_wording_never_calls_the_llm_when_switched_off(cfg, monkeypatch):
+    # Default: alert text stays the code's template, so the chat keeps the whole LLM quota
+    from services.ingest import alerts
+
+    def no_llm(*args, **kwargs):
+        raise AssertionError('the LLM must not be called')
+
+    monkeypatch.setitem(cfg.settings['alerts'], 'llm_explanations', False)
+    monkeypatch.setattr(alerts, 'llm_explanation', no_llm)
+    monkeypatch.setattr(alerts.llm, 'has_key', lambda cfg: True)
+    assert alerts.explain_pending(None, cfg, 5) == 0

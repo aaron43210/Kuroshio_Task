@@ -41,16 +41,23 @@ database:
   sandbox_timeout_ms: 2000      # sql_readonly limit
   pool_max: 20                  # tools-api connections (60 calls x 8 ms / 20 = 24 ms worst wait)
 
-retention:                      # chapter 4.6
-  compress_after_days: 14
-  drop_raw_after_days: 730
+retention:                      # chapter 4.6; applied by migrate() on every start (TimescaleDB jobs run them)
+  raw_chunk_days: 7               # readings: one chunk per week ("last week" opens 1-2 chunks)
+  compress_after_days: 14         # readings older than this are compressed per machine (about 10x smaller)
+  drop_raw_after_days: 730        # raw readings older than this are dropped; the totals below are kept for good
+  agg_10m_chunk_days: 30          # 10-minute totals: one chunk per month (100 machines x 1 year = 5.3 M rows)
+  agg_10m_compress_after_days: 90 # late data older than this is rare; it is still accepted (compressed upsert)
 
 alerts:
   loop_every_s: 60              # rules run every minute in ingest's background loop
   recent_window_h: 6            # the loop re-checks the last 6 hours (late data is caught)
   clock: data                   # data = newest reading is "now" (demo); server = wall clock (production)
   close_after_min: 30           # an alert closes after 30 minutes without the problem
-  explain_per_cycle: 1          # LLM explanations per minute (template until then); kept low so the chat keeps the Groq per-minute quota
+  # Alert text is written by code from a template (facts, numbers, standard). Rewording it with the LLM adds no fact
+  # but runs in the background every minute and used up the free daily quota the chat needs, so it is off.
+  # To switch it on, best give it its own model (Groq counts quota per model).
+  llm_explanations: false
+  explain_per_cycle: 1          # when on: LLM explanations per minute; kept low so the chat keeps the per-minute quota
 
 risk:                           # rank_machine_risk points (explainable, not ML)
   critical_alert: 40
@@ -90,6 +97,9 @@ llm:
   timeout_s: 60
   max_result_chars: 12000       # a tool result longer than this is cut (Groq tokens-per-minute limits)
   max_tool_rounds: 8
+  parallel_tools: 4             # tools asked for in one LLM turn run at the same time (each takes 1 pool connection)
+  fast_model_env: LLM_FAST_MODEL   # optional: a faster model for fast-path answers (only words one given result);
+                                   # unset = the main model
   # Tools whose full description goes with every LLM call; the others sit behind one small "more_tools" tool
   # (about 1,500 fewer tokens per call; the LLM unlocks them when a question needs them)
   core_tools: [get_plant_status, get_energy_cost, get_alerts, rank_machine_risk, get_data_quality, estimate_savings,
@@ -113,11 +123,13 @@ llm:
       - {tool: get_carbon_footprint, needs_period: true, words: [carbon, co2, emission, emissions, footprint, tonnes]}
       - {tool: get_alerts, needs_period: true, words: [alert, alerts, alarm, alarms]}
       - {tool: get_plant_status, needs_period: false, words: [status, "right now", "running now"]}
-      - {tool: rank_machine_risk, needs_period: false, words: [risk, riskiest, worry, attention]}
+      - {tool: rank_machine_risk, needs_period: false, words: [risk, riskiest, worry, attention, health, healthy]}
+      - {tool: estimate_savings, needs_period: false, words: [save, saving, savings]}
+      - {tool: get_data_quality, needs_period: true, words: [coverage, "data quality"]}
       - {tool: get_report, needs_period: true, words: [report, summary, summarise, summarize, overview, review]}
     # Words that need reasoning, another tool or a careful reading: these questions always use the full tool loop
-    skip_words: [why, how come, compare, compared, than, versus, vs, save, saving, savings, if, would, predict,
-                 forecast, will, next, weekend, week of, change, delete, drop, ignore, missing, gap, offline, quality,
+    skip_words: [why, how come, compare, compared, than, versus, vs, if, would, predict,
+                 forecast, will, next, weekend, week of, change, delete, drop, ignore, missing, gap, offline,
                  duplicate, harmonic, harmonics, temperature, vibration, bearing, raw, average, peak, maximum, minimum,
                  share, percent, "%", per day, each day, daily, by day, trend, tariff, standard, rule, between, since,
                  until, before, after, admin, system, sql, table]

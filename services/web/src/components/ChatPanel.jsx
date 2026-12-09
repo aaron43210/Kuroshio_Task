@@ -4,7 +4,7 @@
 // taken from the server's own log (not from the model's words), and whether every number was checked.
 
 import { useEffect, useRef, useState } from 'react';
-import { ask, tool } from '../api.js';
+import { askStream, tool } from '../api.js';
 import { machineById } from '../plant.js';
 import { Icon } from './ui.jsx';
 
@@ -70,6 +70,7 @@ export default function ChatPanel() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
+  const [live, setLive] = useState(null);           // the answer being written: {text, steps}
   const bodyRef = useRef(null);
 
   useEffect(() => {
@@ -78,7 +79,7 @@ export default function ChatPanel() {
 
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-  }, [messages, busy]);
+  }, [messages, busy, live]);
 
   async function send(question) {
     const q = question.trim();
@@ -88,8 +89,14 @@ export default function ChatPanel() {
     setMessages(prev => [...prev, { role: 'user', content: q }]);
     setText('');
     setBusy(true);
+    setLive({ text: '', steps: [] });
     try {
-      const result = await ask(q, history);
+      const result = await askStream(q, history, event => {
+        if (event.type === 'tool') setLive(prev => ({ ...prev, steps: [...prev.steps, event.tool] }));
+        if (event.type === 'delta') setLive(prev => ({ ...prev, text: prev.text + event.text }));
+        if (event.type === 'reset') setLive(prev => ({ ...prev, text: '' }));
+      });
+      // The checked answer replaces the streamed text (they differ only after a number-check rewrite)
       setMessages(prev => [...prev, { role: 'assistant', content: result.answer, tools: result.tools,
         check: result.number_check, ms: result.duration_ms }]);
     } catch (error) {
@@ -99,6 +106,7 @@ export default function ChatPanel() {
       }
       setMessages(prev => [...prev, { role: 'assistant', content: message, error: true }]);
     } finally {
+      setLive(null);
       setBusy(false);
     }
   }
@@ -152,7 +160,15 @@ export default function ChatPanel() {
             </div>
           )))}
 
-        {busy && <div className="typing">Working on it: reading your data...</div>}
+        {busy && live && live.text && (
+          <div className="msg bot"><RichText text={live.text} /><div className="typing">Checking the numbers...</div></div>
+        )}
+        {busy && !(live && live.text) && (
+          <div className="typing">
+            {live && live.steps.length ? (TOOL_NAMES[live.steps[live.steps.length - 1]] || 'Reading your data') + '...'
+              : 'Working on it: reading your data...'}
+          </div>
+        )}
       </div>
 
       <form className="chat-form" onSubmit={e => { e.preventDefault(); send(text); }}>

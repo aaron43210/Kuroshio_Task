@@ -19,7 +19,7 @@ export class ApiError extends Error {
 async function post(path, body) {
   let response;
   // All browsers share the 'web' key (20 tool calls a second), so a busy moment gives 429:
-  // wait a second and try again, up to 3 times. Chat 429 is the LLM limit: shown at once.
+  // wait a second and try again, up to 3 times. (The chat uses askStream: its 429 is the LLM limit, shown at once.)
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       response = await fetch(API_BASE + path, {
@@ -30,7 +30,7 @@ async function post(path, body) {
     } catch {
       throw new ApiError(0, 'Cannot reach the server. Is `docker compose up` running?');
     }
-    if (response.status !== 429 || path === '/chat') break;
+    if (response.status !== 429) break;
     await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 500));
   }
   const data = await response.json().catch(() => ({}));
@@ -48,9 +48,44 @@ export function tool(name, args) {
   return post('/tools/' + name, args);
 }
 
-// Ask the copilot one question; history is the earlier turns [{role, content}]
-export function ask(question, history) {
-  return post('/chat', { question, history });
+// Ask the copilot one question (history = earlier turns [{role, content}]), streamed: onEvent gets
+// {type: 'tool'|'delta'|'reset'} while the answer is written. Resolves with the final checked result (the
+// same shape as POST /chat); rejects with ApiError like post().
+export async function askStream(question, history, onEvent) {
+  let response;
+  try {
+    response = await fetch(API_BASE + '/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, history }),
+    });
+  } catch {
+    throw new ApiError(0, 'Cannot reach the server. Is `docker compose up` running?');
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const detail = data.detail;
+    throw new ApiError(response.status, typeof detail === 'string' ? detail : (detail && detail.error) || 'Request failed');
+  }
+  // One JSON object per line; a line may arrive in pieces, so keep the unfinished end for the next read
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let rest = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    rest += decoder.decode(value, { stream: true });
+    const lines = rest.split('\n');
+    rest = lines.pop();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.type === 'done') return event;
+      if (event.type === 'error') throw new ApiError(event.status, event.detail);
+      onEvent(event);
+    }
+  }
+  throw new ApiError(0, 'The answer stopped before it was finished. Please ask again.');
 }
 
 // Mark an alert as handled: who looked at it and what they did (a person's action; the copilot never does this)

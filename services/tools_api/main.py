@@ -1,16 +1,19 @@
-# Tools API Service (13 read-only tools over HTTP + the chat endpoint) - PRD 9 and 12.6
+# Tools API Service (15 read-only tools over HTTP + the chat endpoint) - PRD 9 and 12.6
 #
 #   GET  /health             liveness + database check
 #   GET  /tools              tool list with JSON schemas (for any LLM agent)
 #   POST /tools/{name}       run one tool with a JSON body of arguments
 #   POST /chat               the copilot: question in, answer + tool trace out
+#   POST /chat/stream        the same, streamed as JSON lines: tool steps and words as they come, then 'done'
 # Every call needs X-API-Key (one key per agent, with a scope for sql_readonly) and is
 # rate-limited to 20 calls per second per agent.
 
 import collections
 import hmac
+import json
 import logging
 import os
+import queue
 import re
 import threading
 import time
@@ -20,7 +23,7 @@ from typing import Literal
 import openai
 import psycopg
 from fastapi import Body, FastAPI, Header, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
 
@@ -175,35 +178,83 @@ def acknowledge_alert(alert_id: int, request: AckRequest, x_api_key: str | None 
             'acked_at': fmt_local(row['acked_at'], get_config().tz)}
 
 
-@app.post('/chat')
-def post_chat(request: ChatRequest, x_api_key: str | None = Header(default=None)):
-    """Purpose: answer one owner question with the tool loop (services/tools_api/chat.py)."""
-    _, allow_sql = check_agent(x_api_key)
-    cfg = get_config()
-    try:
-        result = chat.answer(cfg, db.get_pool('reader'), db.get_pool('sandbox'), request.question,
-                             [turn.model_dump() for turn in request.history], allow_sql)
-        metrics.count('chat_total', number_check=result['number_check'])
-        metrics.observe('chat_seconds', result['duration_ms'] / 1000.0)
-        metrics.count('llm_tokens_total', result['usage']['input_tokens'], direction='input')
-        metrics.count('llm_tokens_total', result['usage']['output_tokens'], direction='output')
-        return result
-    except RuntimeError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
-    except openai.RateLimitError as error:
+def chat_error(error):
+    """Purpose: the HTTP status and plain message for a chat failure (shared by /chat and /chat/stream)."""
+    if isinstance(error, RuntimeError):
+        return 503, str(error)
+    if isinstance(error, openai.RateLimitError):
         # Provider quota used up (Groq counts tokens per organisation per model): pass on its wait time
         wait = re.search(r'try again in ([0-9hms.]+)', str(error))
         logger.warning('LLM rate limit: %s', error)
         metrics.count('llm_errors_total', kind='rate_limited')
-        raise HTTPException(status_code=429, detail='The AI provider\'s usage limit is reached for model ' +
-                            os.environ.get(get_config().settings['llm']['model_env'], '') +
-                            ('. Try again in ' + wait.group(1).rstrip('.') if wait else '') +
-                            ', or set LLM_MODEL to another model in .env. The dashboard still works.') from error
-    except openai.APIError as error:
-        # The LLM provider failed after the SDK's retries (bad key, rate limit, outage): say so plainly
-        logger.warning('LLM provider error: %s', error)
-        metrics.count('llm_errors_total', kind=type(error).__name__)
-        raise HTTPException(status_code=502, detail='LLM provider error: ' + type(error).__name__) from error
+        return 429, ('The AI provider\'s usage limit is reached for model ' +
+                     os.environ.get(get_config().settings['llm']['model_env'], '') +
+                     ('. Try again in ' + wait.group(1).rstrip('.') if wait else '') +
+                     ', or set LLM_MODEL to another model in .env. The dashboard still works.')
+    # The LLM provider failed after the SDK's retries (bad key, outage): say so plainly
+    logger.warning('LLM provider error: %s', error)
+    metrics.count('llm_errors_total', kind=type(error).__name__)
+    return 502, 'LLM provider error: ' + type(error).__name__
+
+
+def chat_metrics(result):
+    """Purpose: count one finished chat answer (check result, time, tokens)."""
+    metrics.count('chat_total', number_check=result['number_check'])
+    metrics.observe('chat_seconds', result['duration_ms'] / 1000.0)
+    metrics.count('llm_tokens_total', result['usage']['input_tokens'], direction='input')
+    metrics.count('llm_tokens_total', result['usage']['output_tokens'], direction='output')
+
+
+@app.post('/chat')
+def post_chat(request: ChatRequest, x_api_key: str | None = Header(default=None)):
+    """Purpose: answer one owner question with the tool loop (services/tools_api/chat.py)."""
+    _, allow_sql = check_agent(x_api_key)
+    try:
+        result = chat.answer(get_config(), db.get_pool('reader'), db.get_pool('sandbox'), request.question,
+                             [turn.model_dump() for turn in request.history], allow_sql)
+    except (RuntimeError, openai.APIError) as error:
+        status, detail = chat_error(error)
+        raise HTTPException(status_code=status, detail=detail) from error
+    chat_metrics(result)
+    return result
+
+
+@app.post('/chat/stream')
+def post_chat_stream(request: ChatRequest, x_api_key: str | None = Header(default=None)):
+    """Purpose: the same answer, streamed as JSON lines so the first words show while the rest is written.
+    Lines: {"type": "tool", "tool", "ok"} per tool step, {"type": "delta", "text"} per piece of text,
+    {"type": "reset"} when the text so far is replaced (number check rewrite), then one
+    {"type": "done", ...the /chat result} or {"type": "error", "status", "detail"}.
+    The text shown before 'done' is not yet checked; the 'done' answer is the checked one."""
+    _, allow_sql = check_agent(x_api_key)            # a wrong key fails here, as a plain 401 before streaming
+    events = queue.Queue()
+    history = [turn.model_dump() for turn in request.history]
+
+    def work():
+        try:
+            result = chat.answer(get_config(), db.get_pool('reader'), db.get_pool('sandbox'), request.question,
+                                 history, allow_sql, on_event=events.put)
+            chat_metrics(result)
+            events.put({'type': 'done', **result})
+        except (RuntimeError, openai.APIError) as error:
+            status, detail = chat_error(error)
+            events.put({'type': 'error', 'status': status, 'detail': detail})
+        except Exception:                                # never leave the browser waiting on a dead stream
+            logger.exception('chat stream failed')
+            events.put({'type': 'error', 'status': 500, 'detail': 'The answer failed on the server.'})
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while True:
+            event = events.get()
+            yield json.dumps(event, default=str) + '\n'
+            if event['type'] in ('done', 'error'):
+                return
+
+    # X-Accel-Buffering: nginx passes each line on at once instead of holding the whole answer
+    return StreamingResponse(lines(), media_type='application/x-ndjson',
+                             headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
 
 @app.get('/metrics', response_class=PlainTextResponse)

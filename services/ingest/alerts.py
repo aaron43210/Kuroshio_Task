@@ -478,8 +478,8 @@ def explain_pending(conn, cfg, limit):
     notices; open before closed; newest first.
     Assumption: background work stops for the day at llm.background_daily_tokens, so the chat keeps the
                 provider's daily quota (the template text stays until the next day)."""
-    if not llm.has_key(cfg) or time.monotonic() < llm_pause['until']:
-        return 0                                    # no key, or paused so the chat keeps the LLM quota
+    if not cfg.settings['alerts']['llm_explanations'] or not llm.has_key(cfg) or time.monotonic() < llm_pause['until']:
+        return 0                                    # switched off (default), no key, or paused for the chat
     today = datetime.datetime.now(UTC).date()
     if llm_spent['day'] != today:
         llm_spent['day'] = today
