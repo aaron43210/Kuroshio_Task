@@ -20,6 +20,8 @@ const TOOL_NAMES = {
   rank_machine_risk: 'Ranked machines by risk',
   estimate_savings: 'Estimated possible savings',
   compare_periods: 'Compared two periods',
+  calculate: 'Did the arithmetic',
+  get_report: 'Built the report',
   query_measures: 'Read the meter values',
   find_events: 'Searched for events',
   sql_readonly: 'Ran a read-only database query',
@@ -177,7 +179,8 @@ function Trace({ tools, check }) {
       {tools.length === 0 && <div className="trace-step">No data was needed for this answer.</div>}
       {tools.map((t, k) => (
         <div key={k} className="trace-step">
-          <div><strong>{k + 1}. {TOOL_NAMES[t.tool] || t.tool}</strong> {t.ok ? '' : '(refused: ' + t.error + ')'}</div>
+          <div><strong>{k + 1}. {TOOL_NAMES[t.tool] || t.tool}</strong> {t.ok ? '' : '(refused: ' + t.error + ')'}
+            {t.tool === 'calculate' && t.ok && <span>: {t.result.expression} = {t.result.result}</span>}</div>
           <code>{t.tool}({JSON.stringify(t.input)}) - {t.ms} ms</code>
         </div>
       ))}

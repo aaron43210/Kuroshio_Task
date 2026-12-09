@@ -6,7 +6,7 @@
 //   plant   - site, machines, time zone, interval (describe_data, loaded first: nothing is hard-coded)
 //   period  - Last day / Last 7 days / Last 28 days
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import { tool } from './api.js';
 import ChatPanel from './components/ChatPanel.jsx';
@@ -36,11 +36,15 @@ export default function App() {
   const [error, setError] = useState(null);
   const [checkedAt, setCheckedAt] = useState(null);      // when this screen last fetched (browser clock)
 
+  const riskAsOf = useRef(null);          // health only changes when a new batch is saved
   const refresh = useCallback(() => {
-    Promise.all([tool('get_plant_status', {}), tool('rank_machine_risk', {})])
-      .then(([statusData, riskData]) => {
+    tool('get_plant_status', {})
+      .then(async statusData => {
+        if (riskAsOf.current !== statusData.as_of) {
+          setRisk(await tool('rank_machine_risk', {}));
+          riskAsOf.current = statusData.as_of;
+        }
         setStatus(statusData);
-        setRisk(riskData);
         setError(null);
         setCheckedAt(new Date());
       })

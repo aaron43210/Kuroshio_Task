@@ -14,7 +14,7 @@ import json
 
 from services.shared.config import read_yaml
 from services.shared.timeutil import PERIOD_NAMES, ceil_bucket, day_start, floor_bucket, fmt_local, local_day, parse_user_time
-from services.tools_api import sandbox
+from services.tools_api import calc, sandbox
 from services.tools_api.query import QueryError, data_context, expected_seconds, query, resolve_machines, resolve_range
 
 PERIOD_HELP = ('Use either start/end (ISO local time, e.g. "2026-11-30" or "2026-11-30T14:05"; a date as end '
@@ -533,16 +533,18 @@ def compare_periods(ctx, measures, a_start=None, a_end=None, a_period=None, b_st
                     machines=None, agg='avg'):
     """Purpose: the same measures over two periods, with difference and change in %.
     Period A is the newer one by convention ('this week vs last week': A = this week).
-    Like for like: when A is not finished (so far) and B is, B is cut to A's length, so a half week
-    is never compared with a whole one."""
+    Like for like: when one period is not finished (so far) and the other is, the finished one is cut to
+    the other's length, so a half week is never compared with a whole one (whichever order they come in)."""
     rng_a = resolve_range(ctx.cfg, ctx.data, a_start, a_end, a_period)
     rng_b = resolve_range(ctx.cfg, ctx.data, b_start, b_end, b_period)
     like_note = []
-    length_a = rng_a['end'] - rng_a['start']
-    if rng_a['so_far'] and not rng_b['so_far'] and rng_b['end'] - rng_b['start'] > length_a:
-        rng_b['end'] = rng_b['start'] + length_a
-        like_note = ['B cut to the same length as A (' + fmt_local(rng_b['start'], ctx.cfg.tz) + ' to ' +
-                     fmt_local(rng_b['end'], ctx.cfg.tz) + ') because A is not finished: like for like']
+    for unfinished, finished, label in ((rng_a, rng_b, 'B'), (rng_b, rng_a, 'A')):
+        length = unfinished['end'] - unfinished['start']
+        if unfinished['so_far'] and not finished['so_far'] and finished['end'] - finished['start'] > length:
+            finished['end'] = finished['start'] + length
+            like_note = [label + ' cut to the same length (' + fmt_local(finished['start'], ctx.cfg.tz) + ' to ' +
+                         fmt_local(finished['end'], ctx.cfg.tz) + ') because the other period is not finished: '
+                         'like for like']
     result_a = query(ctx.conn, ctx.cfg, ctx.data, measures, machines, rng_a['start'].isoformat(),
                      rng_a['end'].isoformat(), None, 'total', agg=agg)
     result_b = query(ctx.conn, ctx.cfg, ctx.data, measures, machines, rng_b['start'].isoformat(),
@@ -579,8 +581,9 @@ def get_report(ctx, start=None, end=None, period=None, machines=None):
     span = (rng['start'].isoformat(), rng['end'].isoformat())
     cost = get_energy_cost(ctx, machines, *span)
     total = cost['plant_total']
-    rows = cost['rows'] if isinstance(cost['rows'], list) else cost['rows']['sample']
-    coverage = [r['coverage_pct'] for r in rows if r.get('coverage_pct') is not None]
+    rows = cost['rows']                         # one row per machine: never sampled
+    # A machine with no data at all counts as 0 % covered, so one silent meter cannot hide behind the others
+    coverage = [r.get('coverage_pct') or 0.0 for r in rows]
     report = {'range_used': cost['provenance']['range_used'], 'so_far': rng['so_far'],
               'totals': {'energy_kwh': total['energy_kwh'], 'cost_aed': total['cost_aed'],
                          'idle_cost_aed': total['idle_cost_aed'],
@@ -591,58 +594,69 @@ def get_report(ctx, start=None, end=None, period=None, machines=None):
                                'idle_cost_aed': r.get('idle_cost_aed'), 'coverage_pct': r.get('coverage_pct')} for r in rows],
               'notes': rng['notes'] + cost['notes']}
 
-    # Per month when the period spans more than one month (a yearly report reads as up to 12 lines)
+    # Per month when the period spans more than one month, with the days each month really covers
     first_month = local_day(rng['start'], cfg.tz).replace(day=1)
     last_month = local_day(rng['end'] - datetime.timedelta(microseconds=1), cfg.tz).replace(day=1)
     if first_month != last_month:
-        monthly = get_energy_cost(ctx, machines, *span, group_by='month')
         months = {}
-        for row in monthly['rows'] if isinstance(monthly['rows'], list) else monthly['rows']['sample']:
+        for row in get_energy_cost(ctx, machines, *span, group_by='month')['rows']:
             month = months.setdefault(row['period'], {'month': row['period'], 'energy_kwh': 0.0, 'cost_aed': 0.0,
                                                       'idle_cost_aed': 0.0})
             for key in ('energy_kwh', 'cost_aed', 'idle_cost_aed'):
                 month[key] = round(month[key] + (row.get(key) or 0.0), 2)
+        for month in months.values():
+            begin = datetime.date.fromisoformat(month['month'][:10])
+            after = (begin + datetime.timedelta(days=32)).replace(day=1)
+            covered = min(rng['end'], day_start(after, cfg.tz)) - max(rng['start'], day_start(begin, cfg.tz))
+            month['days_covered'] = round(covered.total_seconds() / 86400.0, 1)
         report['per_month'] = [months[k] for k in sorted(months)]
 
-    # Change against the period just before, same length (like for like); none if there is no data before
+    # Change against the period just before, same length (like for like); none if the data does not reach back
     length = rng['end'] - rng['start']
     before = (rng['start'] - length, rng['start'])
-    if before[1] <= ctx.data['first_ts']:
+    if before[0] < ctx.data['first_ts']:
         report['vs_previous'] = None
-        report['notes'].append('no data before ' + fmt_local(rng['start'], cfg.tz) + ': no comparison possible')
+        report['notes'].append('the data does not cover the ' + format(length.total_seconds() / 86400.0, '.1f') +
+                               ' days before ' + fmt_local(rng['start'], cfg.tz) + ': no comparison')
     else:
-        prev = get_energy_cost(ctx, machines, before[0].isoformat(), before[1].isoformat())
-        prev_total = prev['plant_total']
+        prev_total = get_energy_cost(ctx, machines, before[0].isoformat(), before[1].isoformat())['plant_total']
         change = {}
         for key in ('energy_kwh', 'cost_aed', 'idle_cost_aed'):
             if prev_total[key]:
                 change[key + '_change_pct'] = round(100.0 * (total[key] - prev_total[key]) / prev_total[key], 1)
-        report['vs_previous'] = {'range_used': prev['provenance']['range_used'], 'cost_aed': prev_total['cost_aed'],
-                                 'energy_kwh': prev_total['energy_kwh'], **change}
-        report['notes'].extend(n for n in prev['provenance']['notes'] if n.startswith('data starts'))
+        report['vs_previous'] = {'range_used': [fmt_local(before[0], cfg.tz), fmt_local(before[1], cfg.tz)],
+                                 'cost_aed': prev_total['cost_aed'], 'energy_kwh': prev_total['energy_kwh'], **change}
 
-    alerts = get_alerts(ctx, None, None, None, *span)
-    wanted = set(resolve_machines(cfg, machines))
-    serious = [a for a in alerts['alerts'] if a['severity'] in ('critical', 'warning') and a['machine'] in wanted]
-    report['alerts'] = {'critical': sum(1 for a in serious if a['severity'] == 'critical'),
-                        'warning': sum(1 for a in serious if a['severity'] == 'warning'),
-                        'not_handled': sum(1 for a in serious if not a['acknowledged']),
-                        'top': [{'machine': a['machine'], 'rule': a['rule'], 'severity': a['severity'],
-                                 'from': a['from']} for a in serious[:3]]}
+    # Alerts counted in SQL (no row limit), for the machines asked; the 3 shown are the most severe, newest first
+    wanted = resolve_machines(cfg, machines)
+    where = ("machine_id = ANY(%s) AND started_at < %s AND ended_at > %s AND rule <> 'long_idle' "
+             "AND severity IN ('critical', 'warning')")
+    args = (wanted, rng['end'], rng['start'])
+    with ctx.conn.cursor() as cur:
+        cur.execute('SELECT count(*) FILTER (WHERE severity = %s) AS critical, count(*) FILTER (WHERE severity = %s) '
+                    'AS warning, count(*) FILTER (WHERE acked_at IS NULL) AS not_handled FROM alerts WHERE ' + where,
+                    ('critical', 'warning', *args))
+        report['alerts'] = dict(cur.fetchone())
+        cur.execute('SELECT machine_id, rule, severity, started_at FROM alerts WHERE ' + where +
+                    " ORDER BY severity = 'critical' DESC, started_at DESC LIMIT 3", args)
+        report['alerts']['top'] = [{'machine': r['machine_id'], 'rule': r['rule'], 'severity': r['severity'],
+                                    'from': fmt_local(r['started_at'], cfg.tz)} for r in cur.fetchall()]
 
+    # Saving in THIS period (a report never scales a period up to a year)
     savings = estimate_savings(ctx, None, machines, *span)
-    best = max(savings['rows'], key=lambda r: r['annualised_aed']) if savings['rows'] else None
-    report['savings'] = {'rule': savings['rule'],
-                         'annualised_aed': round(sum(r['annualised_aed'] for r in savings['rows']), 2),
+    best = max(savings['rows'], key=lambda r: r['saved_aed']) if savings['rows'] else None
+    report['savings'] = {'rule': savings['rule'], 'saved_aed': savings['plant_total']['saved_aed'],
                          'best_machine': best['machine'] if best else None,
-                         'best_annualised_aed': best['annualised_aed'] if best else None}
+                         'best_saved_aed': best['saved_aed'] if best else None}
 
-    # ONE action first, the same rule as the morning digest: a machine that needs attention, else the best saving
-    worst = rank_machine_risk(ctx)['ranking'][0]
-    if worst['health'] in ('critical', 'warning'):
-        report['action'] = {'machine': worst['machine'], 'health': worst['health'], 'why': worst['reasons'][0]}
+    # ONE action first (the morning digest's rule): a machine of this report that needs attention NOW,
+    # else the best saving of the period
+    ranking = [r for r in rank_machine_risk(ctx)['ranking'] if r['machine'] in wanted]
+    if ranking and ranking[0]['health'] in ('critical', 'warning'):
+        worst = ranking[0]
+        report['action'] = {'machine': worst['machine'], 'health_now': worst['health'], 'why': worst['reasons'][0]}
     elif best:
-        report['action'] = {'machine': best['machine'], 'saving_annualised_aed': best['annualised_aed'],
+        report['action'] = {'machine': best['machine'], 'saved_aed_in_period': best['saved_aed'],
                             'why': 'switch it off when idle (' + savings['rule'] + ')'}
     return report
 
@@ -722,6 +736,14 @@ def compare(number, op, value):
     return number <= value
 
 
+def calculate(ctx, expression):
+    """Purpose: arithmetic for direct API callers, who bring their own numbers (the chat checks its numbers
+    against its tool results in chat.run_calculate)."""
+    result = calc.calculate(expression)
+    result.pop('literals')
+    return result
+
+
 # Layer 4: guarded SQL
 
 def sql_readonly(ctx, statement):
@@ -777,6 +799,10 @@ TOOLS = [
      'A whole report in one call (monthly, yearly or any period): totals, per machine, per month, change vs the '
      'period just before, alerts, data coverage, best saving and one action. ' + PERIOD_HELP,
      dict(RANGE_PROPS, machines=MACHINES_PROP)),
+    ('calculate', calculate, 2,
+     'Arithmetic on numbers from earlier tool results of this question: + - * /, brackets, round, min, max, abs. '
+     'E.g. cost per running hour = cost_aed / run_h.',
+     {'expression': {'type': 'string', 'description': 'e.g. "5964.47 / 168.5"'}}, ['expression']),
     ('compare_periods', compare_periods, 2,
      'Compare measures between period A (newer) and period B: both values, difference (A-B) and change %. '
      'Each period by start/end or a named period.',

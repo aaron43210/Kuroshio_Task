@@ -27,6 +27,7 @@ summaries:                      # chapter 5 and 8.2 (run: python -m services.ing
 
 router:                         # chapter 6
   raw_max_machine_days: 7       # raw reads are limited to 1 machine-week (~15,000 rows)
+  rolling_max_min: 60           # a total over a range this short and off the 10-minute grid is read from raw readings
   max_series_points: 500        # more points than this are summarised before going to the LLM
   max_range_days: 3660          # refuse ranges longer than ~10 years
 
@@ -92,8 +93,11 @@ llm:
   # Tools whose full description goes with every LLM call; the others sit behind one small "more_tools" tool
   # (about 1,500 fewer tokens per call; the LLM unlocks them when a question needs them)
   core_tools: [get_plant_status, get_energy_cost, get_alerts, rank_machine_risk, get_data_quality, estimate_savings,
-               get_reference, get_report]
+               get_reference, get_report]   # calculate sits behind more_tools: it is only useful after a tool ran
   number_check_retries: 1
+  # calculate may use these unit conversions besides tool numbers (% 100, MWh 1000, minutes 60, seconds 3600).
+  # No 7 / 12 / 365: those would scale a period up to a year, which a report must never do.
+  calculator_constants: [60, 100, 1000, 3600]
   # Tool results sent to the LLM are compacted (tables, rounded); the number check still uses the full result.
   # Of each result's provenance block only these keys are sent (the period used and the data notes).
   result_skip_keys: [explanation]   # alert prose: the LLM cites standard and clause instead (~40 % of an alert list)

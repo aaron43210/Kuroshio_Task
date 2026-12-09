@@ -4,18 +4,11 @@ import datetime
 import json
 
 from services.ingest import store
-from services.shared.timeutil import resolve_period
 from services.tools_api import cache
 from services.tools_api.query import query
 from tests.conftest import T0, reading
 
 UTC = datetime.UTC
-
-
-def test_last_10_minutes_ends_at_the_newest_reading(cfg):
-    clock = datetime.datetime(2026, 11, 20, 7, 3, tzinfo=UTC)          # 11:03 plant time
-    start, end, _ = resolve_period('last_10_minutes', clock, cfg.tz)
-    assert (start, end) == (clock - datetime.timedelta(minutes=10), clock)   # 10:53-11:03, not 11:00-11:10
 
 
 def test_status_is_never_cached(cfg):

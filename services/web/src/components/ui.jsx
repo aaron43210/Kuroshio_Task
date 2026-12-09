@@ -5,18 +5,13 @@ import { PERIODS } from '../plant.js';
 
 // Line icons with rounded ends, to match the rounded cards
 const ICON_PATHS = {
-  overview: <><rect x="3" y="3" width="8" height="8" /><rect x="13" y="3" width="8" height="5" /><rect x="13" y="10" width="8" height="11" /><rect x="3" y="13" width="8" height="8" /></>,
-  machine: <><rect x="3" y="7" width="18" height="12" /><polyline points="7,7 7,3 17,3 17,7" /><line x1="7" y1="13" x2="17" y2="13" /></>,
   alert: <><rect x="3" y="3" width="18" height="18" /><line x1="12" y1="7" x2="12" y2="13" /><line x1="12" y1="16" x2="12" y2="17" /></>,
-  quality: <><line x1="4" y1="20" x2="20" y2="20" /><rect x="5" y="12" width="3" height="8" /><rect x="10.5" y="6" width="3" height="14" /><rect x="16" y="9" width="3" height="11" /></>,
   chat: <><polyline points="3,4 21,4 21,16 10,16 5,20 5,16 3,16 3,4" /><line x1="7" y1="9" x2="17" y2="9" /><line x1="7" y1="12" x2="13" y2="12" /></>,
   send: <><polyline points="3,3 21,12 3,21 6,12 3,3" /><line x1="6" y1="12" x2="13" y2="12" /></>,
   close: <><line x1="5" y1="5" x2="19" y2="19" /><line x1="19" y1="5" x2="5" y2="19" /></>,
-  open: <><polyline points="15,5 8,12 15,19" /></>,
   energy: <><polyline points="13,2 5,13 12,13 11,22 19,10 12,10 13,2" /></>,
   money: <><rect x="2" y="6" width="20" height="12" /><rect x="9" y="9" width="6" height="6" /></>,
   idle: <><rect x="4" y="4" width="6" height="16" /><rect x="14" y="4" width="6" height="16" /></>,
-  leaf: <><polyline points="4,20 20,4" /><polyline points="20,4 20,14 10,14" /><polyline points="20,4 10,4 10,14" /></>,
   table: <><rect x="3" y="4" width="18" height="16" /><line x1="3" y1="9" x2="21" y2="9" /><line x1="3" y1="14" x2="21" y2="14" /><line x1="9" y1="9" x2="9" y2="20" /></>,
   chart: <><polyline points="3,3 3,21 21,21" /><polyline points="6,16 10,11 14,14 20,6" /></>,
 };

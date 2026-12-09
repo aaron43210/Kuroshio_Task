@@ -17,7 +17,7 @@ All numbers below were measured on this repository, on 2026-12-09, on a laptop w
 |---|---|---|
 | Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
 | Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
-| Unit and integration tests | **93 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
+| Unit and integration tests | **113 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
 | Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
 | Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
 | Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
@@ -56,7 +56,7 @@ flowchart LR
     meters["5 meters<br/>1 reading / 40 s"] -->|POST /ingest<br/>per-meter key| gw
     owner["Owner<br/>browser / phone"] -->|http :8080| gw
     gw["gateway<br/>nginx"] -->|/ingest| ingest
-    gw -->|/api + web key added here| tools["tools-api<br/>14 tools + chat"]
+    gw -->|/api + web key added here| tools["tools-api<br/>15 tools + chat"]
     ingest["ingest<br/>save, summarise,<br/>alert loop, digest"] -->|writer role| pg[("Postgres 16<br/>TimescaleDB")]
     tools -->|read-only role| pg
     tools -->|tool calls| llm["LLM (Groq)<br/>OpenAI-compatible"]
@@ -71,7 +71,7 @@ Pictures: [data flow](docs/data_flow.png) and [database design](docs/db_design.p
 | gateway | `services/gateway/` | the only public port; serves the dashboard; adds the web key server-side; rate-limits the chat |
 | web | `services/web/` | React dashboard (built into the gateway image) |
 | ingest | `services/ingest/` | `POST /ingest`; checks and saves readings; keeps the totals current; alert loop; morning digest |
-| tools-api | `services/tools_api/` | the 14 tools, the chat loop, alert acknowledge |
+| tools-api | `services/tools_api/` | the 15 tools, the chat loop, alert acknowledge |
 | shared | `services/shared/` | config, database pools, LLM client, metrics, time and maths helpers |
 
 Other folders: `config/` (every rule and researched fact, with its source), `sql/` (schema), `tests/`, `eval/`, `docs/`.
@@ -134,7 +134,7 @@ come on time (tested in `tests/test_incremental.py`).
 | The question | Read from | Why |
 |---|---|---|
 | "What is running now?" (live view) | `machine_status`, updated in the same save as the batch; never cached, the dashboard checks every 10 s | shows the newest reading and its time within ~10 s |
-| "The last 10 minutes / last hour" | raw `readings`, a rolling window ending at the newest reading (`last_10_minutes`, `last_hour`, or any start/end off the 10-minute grid) | 10:53-11:03 is not the 11:00 piece; energy = each reading's kW x 40 s |
+| "The last 10 minutes / last hour" | raw `readings`, a rolling window ending at the newest reading (any start/end off the 10-minute grid, up to `router.rolling_max_min` = 60 min) | 10:53-11:03 is not the 11:00 piece; energy = each reading's kW x 40 s |
 | Charts and hourly trends | `agg_10m`; the newest piece is shaded and labelled "so far" | stable history, honest about the open piece |
 | Day, week, month, year | `agg_day` (+ `agg_10m` for part-days); `this_year`, `last_year` named periods | 365 rows per machine per year: milliseconds |
 | "Monthly / yearly report" | `get_report`: one call for totals, per machine, per month, change vs the period before (same length), alerts, coverage, best saving and one action | built from the other tools, so it matches the dashboard; a period longer than the data is cut to the data, never scaled up |
@@ -206,7 +206,7 @@ When each becomes worth adding:
 
 | Decision | Benefit | Cost we accept |
 |---|---|---|
-| The LLM never calculates; 14 tools do | every number is tested (1,062 tool checks) | more tools to build and maintain |
+| The LLM never calculates; 15 tools do (arithmetic too: `calculate`) | every number is tested (1,062 tool checks) | more tools to build and maintain |
 | One set of tools for dashboard **and** chat | a chart and an answer can never disagree | the tool API must suit two different callers |
 | Pre-computed 10-minute and day totals | pages and answers in milliseconds | totals must be rebuilt when rules change (start-up warns; `cli rebuild`) |
 | Ingest refuses, skips and flags with a reason | nothing is lost or double-counted silently | extra checks make each write a little slower (38 ms per batch under load) |
@@ -253,7 +253,7 @@ against a real bill.
 | D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
 | D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
 | D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
-| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports | **93 pass** |
+| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator | **113 pass** |
 
 Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
 through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
@@ -334,7 +334,7 @@ queries flat. The first changes would be the read replica and the shared cache.
 config/          rules and researched facts (site, tariff, thresholds, machines, LLM settings)
 sql/schema.sql   tables, views, compression and retention policies
 services/        gateway, web (React), ingest, tools_api, shared
-tests/           93 tests (pytest)
+tests/           113 tests (pytest)
 eval/            check_metrics, check_tools, run_eval (copilot), bench (speed), questions.yaml
 docs/            explainer, research memo and log, performance report, diagrams
 ```

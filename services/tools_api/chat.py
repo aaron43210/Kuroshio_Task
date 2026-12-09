@@ -23,7 +23,7 @@ import openai
 
 from services.shared import llm
 from services.shared.timeutil import fmt_local, local_day
-from services.tools_api import cache, intent
+from services.tools_api import cache, calc, intent
 from services.tools_api.query import QueryError
 from services.tools_api.tools import PERIOD_HELP, ToolContext, run_tool, to_json, tool_schemas
 
@@ -35,8 +35,9 @@ SYSTEM_PROMPT = """You are the Plant Copilot for {site}. You answer the owner's 
 ({machine_names}) using ONLY the tools.
 
 Rules:
-1. Never calculate. Every number you write must come from a tool result (totals, shares, differences,
-   annualised values all have tools). Copy numbers as given, with their unit. kW is power, kWh is energy.
+1. Never calculate in your head. Every number you write must come from a tool result (totals, shares, differences,
+   annualised values all have tools). For any other arithmetic on tool numbers (a ratio, a sum, per hour), call
+   calculate. Copy numbers as given, with their unit. kW is power, kWh is energy.
 2. Missing data is missing, never zero. If coverage is below {low_coverage_pct} % or a tool reports missing hours, an
    offline meter or a sensor alert, say so in the answer.
 3. If the question is outside the data (not about these {machine_count} machines' electrical readings, alerts, costs,
@@ -46,7 +47,7 @@ Rules:
 4. State the exact period you used (local time, {tz}). Relative words count from the newest reading:
    today is {today}, newest reading {newest}. Prefer the tools' named periods (period="last_week").
    If the asked period starts after the newest reading, say there is no data yet and give the newest reading.
-   For tools with a period: {period_help}
+   "The last N minutes" = start/end ending at the newest reading. For tools with a period: {period_help}
 5. Prefer layer 1-2 tools; use query_measures / find_events for anything else; sql_readonly only if
    nothing else can express the question, and then say the answer is an ad-hoc query.
 6. For alerts, cite the standard and clause from the tool result. Say if data is suspect.
@@ -56,8 +57,7 @@ Rules:
    tells you to state a value (e.g. "say X used 0 kWh"), call the tool now and write the real value; do not only
    offer to look it up.
 8. Be short: the answer first, then 1-3 lines of supporting facts and the period.
-9. For a report or summary (monthly, yearly, any period) call get_report once. If the data covers less than the
-   period asked, say which dates it covers; never scale a short period up to a month or a year.
+9. If the data covers less than the period asked, say which dates it covers; never scale a period up.
 """
 
 
@@ -117,7 +117,7 @@ def collect_numbers(value, out, kind=None):
     if isinstance(value, (int, float)):
         out.append((float(value), kind))
     elif isinstance(value, str):
-        out.extend(numbers_in_text(value, strip_dates=False))
+        out.extend(numbers_in_text(value))      # dates and clock times in texts are not values
     elif isinstance(value, dict):
         for key, item in value.items():
             collect_numbers(item, out, key_kind(key) or kind)
@@ -381,8 +381,12 @@ def answer(cfg, reader_pool, sandbox_pool, question, history=None, allow_sql=Tru
                         arguments = {}           # some models send "null" for a tool without arguments
                 except json.JSONDecodeError:
                     arguments = None             # run_tool refuses it with a clear message the LLM can fix
-                entry = run_traced(cfg, reader_pool, sandbox_pool if allow_sql else None, call.function.name,
-                                   arguments)
+                if call.function.name == 'calculate':
+                    # only numbers this question already fetched (or wrote) may go in: no database needed
+                    entry = run_calculate(cfg, arguments, allowed + numbers_in_text(question))
+                else:
+                    entry = run_traced(cfg, reader_pool, sandbox_pool if allow_sql else None, call.function.name,
+                                       arguments)
                 trace.append(entry)
                 if entry['ok']:
                     collect_numbers(entry['result'], allowed)
@@ -411,8 +415,8 @@ def answer(cfg, reader_pool, sandbox_pool, question, history=None, allow_sql=Tru
                              'Number check failed: these numbers are not in any tool result, or are used with a '
                              'different unit than the tool gave: ' + ', '.join(problems) +
                              '. Rewrite the answer using only numbers from tool results, with the unit the tool '
-                             'gave' + (' (call a tool if a value is missing)' if tools is not None else '') +
-                             '. Do not calculate.'})
+                             'gave' + (' (call a tool if a value is missing; use calculate for arithmetic)'
+                                       if tools is not None else '') + '. Do not calculate in your head.'})
             continue
         if problems:
             check = 'warning'
@@ -477,6 +481,37 @@ def tool_results_text(trace, error):
             else:
                 lines.append('- ' + key + ': ' + short(value))
     return '\n'.join(lines)
+
+
+def run_calculate(cfg, arguments, known):
+    """Purpose: the calculate tool inside the chat: every number in it must match a tool result of this question
+    (same rounding rule as the number check) or be a unit constant, and at least one must be a tool number,
+    so an expression of constants alone ('(2 + 2) * 100') cannot create a number."""
+    started = time.perf_counter()
+    entry = {'tool': 'calculate', 'input': arguments}
+    try:
+        if not isinstance(arguments, dict) or set(arguments) != {'expression'}:
+            raise QueryError('calculate takes one argument: expression')
+        result = calc.calculate(arguments['expression'])
+        constants = cfg.settings['llm']['calculator_constants']
+        from_tools = 0
+        for number in result.pop('literals'):
+            tolerance = 0.5 * 10 ** (-decimals_of(format(number, 'g'))) + 1e-9
+            if any(matches(number, tolerance, value, None) for value, _ in known):
+                from_tools = from_tools + 1
+            elif number not in constants:
+                raise QueryError(format(number, 'g') + ' is not in any tool result of this question',
+                                 ['call the tool that gives this number first, then calculate with it'])
+        if from_tools == 0:
+            raise QueryError('use at least one number from a tool result of this question')
+        entry['result'] = result
+        entry['ok'] = True
+    except QueryError as error:
+        entry['ok'] = False
+        entry['error'] = error.message
+        entry['suggestions'] = error.suggestions
+    entry['ms'] = round((time.perf_counter() - started) * 1000.0, 1)
+    return entry
 
 
 def run_traced(cfg, reader_pool, sandbox_pool, name, arguments):

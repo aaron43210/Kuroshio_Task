@@ -377,10 +377,11 @@ def query(conn, cfg, ctx, measures, machines=None, start=None, end=None, period=
     # Step 2: choose the source
     needs_raw = grain == 'raw' or agg == 'p95' or 'state' in group_by or filters.get('state') \
         or filters.get('exclude_flagged')
-    # A rolling window ("last 10 minutes" at 11:03 = 10:53-11:03) is not a clock-aligned piece: read raw readings
+    # A short rolling window ("the last 10 minutes" at 11:03 = 10:53-11:03) is not a clock-aligned piece: read raw
+    # readings. Longer ranges ("today", ending at 11:04) stay on the summaries, so every tool gives the same total.
     off_grid = floor_bucket(rng['start'], cfg.bucket_s) != rng['start'] or floor_bucket(rng['end'], cfg.bucket_s) != rng['end']
-    span_machine_days = (rng['end'] - rng['start']).total_seconds() / 86400.0 * len(machine_ids)
-    rolling = grain == 'total' and off_grid and span_machine_days <= cfg.settings['router']['raw_max_machine_days'] \
+    short = rng['end'] - rng['start'] <= datetime.timedelta(minutes=cfg.settings['router']['rolling_max_min'])
+    rolling = grain == 'total' and off_grid and short \
         and all(n in RAW_SUMMABLE or 'raw' in cfg.catalog['measures'][n] for n in names)
     if rolling:
         rng['notes'].append('rolling window from raw readings: ' + fmt_local(rng['start'], cfg.tz) + ' to ' +
@@ -401,6 +402,9 @@ def query(conn, cfg, ctx, measures, machines=None, start=None, end=None, period=
     inner, tables, used = source_sql(cfg, source, params, rng)
     if source == 'day' and (used[0] != rng['start'] or used[1] != rng['end']):
         rng['notes'].append('range widened to whole local days: ' + fmt_local(used[0], cfg.tz) + ' to '
+                            + fmt_local(used[1], cfg.tz))
+    elif source == 'router' and (used[0] != rng['start'] or used[1] != rng['end']):
+        rng['notes'].append('range cut to whole 10-minute pieces: ' + fmt_local(used[0], cfg.tz) + ' to '
                             + fmt_local(used[1], cfg.tz))
     groups = group_sql(grain, group_by, cfg)
     select_parts = []
@@ -536,14 +540,15 @@ def raw_rows_with_state(conn, cfg, machine_id, start, end):
     if machine.get('depends_on'):
         leader_rows = load_raw(conn, cfg, machine['depends_on'], start, end, 2 * pad)
         leader_machine = cfg.machine(machine['depends_on'])
-    states, excluded, _ = maths.classify(rows, machine, cfg.settings['summaries'], cfg.interval_s,
-                                         leader_rows, leader_machine)
+    states, excluded, dts = maths.classify(rows, machine, cfg.settings['summaries'], cfg.interval_s,
+                                           leader_rows, leader_machine)
     result = []
     for k in range(len(rows)):
         if start <= rows[k]['ts'] < end:
             row = dict(rows[k])
             row['state'] = states[k]
             row['frozen'] = excluded[k]
+            row['dt'] = dts[k]                  # seconds this reading stands for (as in the summaries)
             result.append(row)
     return result
 
@@ -596,7 +601,7 @@ def raw_period_key(cfg, grain, ts):
     return day.replace(day=1).isoformat()
 
 
-# Summary measures the raw path can still compute: energy = each reading's kW x its 40 s (always summed)
+# Summary measures the raw path can still compute: energy = each reading's kW x its seconds (always summed)
 RAW_SUMMABLE = {'energy_kwh'}
 
 
@@ -640,8 +645,8 @@ def raw_query(conn, cfg, ctx, names, machine_ids, rng, grain, group_by, agg, fil
                     key.append(reading['ts'].astimezone(cfg.tz).isoweekday())
             values = {}
             for name in names:
-                if name == 'energy_kwh':
-                    values[name] = maths.derive(reading, 'p_total') * cfg.interval_s / 3600.0
+                if name in RAW_SUMMABLE:
+                    values[name] = maths.derive(reading, 'p_total') * reading['dt'] / 3600.0
                 else:
                     values[name] = maths.derive(reading, cfg.catalog['measures'][name]['raw'])
             if grain == 'raw':

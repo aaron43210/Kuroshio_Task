@@ -7,7 +7,7 @@ import datetime
 
 UTC = datetime.UTC
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=UTC)
-PERIOD_NAMES = ['last_10_minutes', 'last_hour', 'today', 'yesterday', 'this_week', 'last_week', 'this_month',
+PERIOD_NAMES = ['today', 'yesterday', 'this_week', 'last_week', 'this_month',
                 'last_month', 'this_year', 'last_year', 'last_7_days', 'last_30_days', 'all']
 
 
@@ -90,11 +90,6 @@ def resolve_period(name, clock, tz, first_ts=None):
     Assumption: relative periods count from the newest reading, not the wall clock (PRD 9.7).
                 Weeks start on Monday."""
     today = local_day(clock, tz)
-    # Rolling windows end at the newest reading: computed from raw readings, not from clock-aligned pieces
-    if name == 'last_10_minutes':
-        return clock - datetime.timedelta(minutes=10), clock, False
-    if name == 'last_hour':
-        return clock - datetime.timedelta(hours=1), clock, False
     if name == 'today':
         return day_start(today, tz), clock, True
     if name == 'yesterday':

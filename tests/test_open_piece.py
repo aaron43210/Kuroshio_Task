@@ -3,6 +3,8 @@
 import datetime
 from types import SimpleNamespace
 
+import pytest
+
 from services.ingest import alerts, store
 from services.shared.timeutil import open_from
 from services.tools_api import tools
@@ -38,7 +40,8 @@ def test_range_reaching_the_open_piece_is_marked_so_far(cfg):
     assert yesterday['open_from'] is None
 
 
-def test_compare_cuts_the_finished_period_to_the_unfinished_length(cfg, monkeypatch):
+@pytest.mark.parametrize('a_period, b_period', [('this_week', 'last_week'), ('last_week', 'this_week')])
+def test_compare_cuts_the_finished_period_to_the_unfinished_length(cfg, monkeypatch, a_period, b_period):
     calls = []
 
     def fake_query(conn, cfg_, data, measures, machines, start, end, period, grain, agg='avg'):
@@ -47,7 +50,7 @@ def test_compare_cuts_the_finished_period_to_the_unfinished_length(cfg, monkeypa
 
     monkeypatch.setattr(tools, 'query', fake_query)
     ctx = SimpleNamespace(conn=None, cfg=cfg, data=ctx_at(at('2026-11-20 07:03')))
-    result = tools.compare_periods(ctx, ['energy_kwh'], a_period='this_week', b_period='last_week')
+    result = tools.compare_periods(ctx, ['energy_kwh'], a_period=a_period, b_period=b_period)
     (a_start, a_end), (b_start, b_end) = calls
     length_a = datetime.datetime.fromisoformat(a_end) - datetime.datetime.fromisoformat(a_start)
     assert datetime.datetime.fromisoformat(b_end) - datetime.datetime.fromisoformat(b_start) == length_a
