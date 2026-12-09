@@ -132,7 +132,7 @@ The LLM has no write tool at all. The browser holds no key: the gateway adds it.
 
 Tariff (EtihadWE 0.44 AED/kWh), emission factor (EWEC 0.243 kg/kWh), unbalance limits (NEMA MG-1, IEC 60034-1,
 EN 50160) and idle rules are YAML files with their source links ([research memo](docs/research_memo.md)). Moving the
-plant to Dubai is a config file (`config/sites/dubai.yaml`, DEWA slab tariff), not a code change.
+plant to Dubai is a config file, not a code change ([details below](#opening-a-plant-in-dubai)).
 
 ## Why simple is the right choice here
 
@@ -148,6 +148,35 @@ Each common "bigger" design was considered and rejected **for this scale**, with
 | ML anomaly detection | 4 weeks of synthetic data cannot validate a model; standards-based rules are explainable and citable | 6-12 months of real readings with labelled failures |
 
 The result: every number is testable, every answer is traceable, and the whole system runs on a laptop.
+
+## Design trade-offs accepted
+
+| Decision | Benefit | Cost we accept |
+|---|---|---|
+| The LLM never calculates; 13 tools do | every number is tested (1,062 tool checks) | more tools to build and maintain |
+| One set of tools for dashboard **and** chat | a chart and an answer can never disagree | the tool API must suit two different callers |
+| Pre-computed 10-minute and day totals | pages and answers in milliseconds | totals must be rebuilt when rules change (start-up warns; `cli rebuild`) |
+| Ingest refuses, skips and flags with a reason | nothing is lost or double-counted silently | extra checks make each write a little slower (38 ms per batch under load) |
+| Risk = explainable points (critical alert 40, warning 15, rising trend 10) | the owner sees *why* a machine ranks first | weights are judgement, not fitted to real failures |
+| Idle cost at the **marginal** tariff | switching off saves the last kWh, not the average one | one more concept to explain |
+| Fast path from word lists in config | common questions cost ~900 tokens instead of 4,600 | the lists need upkeep; unmatched questions simply take the normal loop |
+| Chat first on the LLM quota | the owner's questions are never starved by background work | alert wording upgrades from template text slowly on the free tier |
+| Local only, Docker Compose | one command on a laptop, as the brief asks | no cloud set-up in this repo (see Taking it to production) |
+
+## Opening a plant in Dubai
+
+No code changes. `config/sites/dubai.yaml` already exists; switch with `SITE=dubai` and
+`python -m services.ingest.cli reprice`.
+
+| What | Ras Al Khaimah (now) | Dubai | Why it is only config |
+|---|---|---|---|
+| Utility and tariff | EtihadWE, 0.40 + 0.04 surcharge = 0.44 AED/kWh flat | DEWA monthly slabs: 0.23 AED/kWh up to 10,000 kWh, then 0.38, plus 0.06 fuel surcharge | tariffs are stored as slabs, so flat and slab use the same code; idle cost uses the marginal slab |
+| Emission factor | EWEC 2024, 0.243 kg CO2/kWh | DEWA 2024, 0.4045 kg CO2e/kWh | each day stores the factor id it used; the carbon tool names it |
+| Time zone, supply, standards | Asia/Dubai, 400/230 V, NEMA / IEC / EN 50160 | the same | unchanged |
+| History | priced at RAK rates | `reprice` rewrites cost and carbon of the chosen months | readings are never touched; only totals are recomputed |
+
+Sources for both sites are in [docs/research_memo.md](docs/research_memo.md). Before go-live: confirm the DEWA slabs
+against a real bill.
 
 ## How a question is answered
 
