@@ -10,8 +10,8 @@
 #   Step 4: return the answer, the tool trace (from our log, not from the LLM's words) and the check.
 #   Tokens: tool results go to the LLM compacted (tables, rounded numbers); the period rules are written once in
 #           the system prompt instead of in every tool description. The number check always uses the full result.
-#   Busy provider: if the LLM quota runs out after tools have run, return those tool results as they are
-#                  (number_check 'tool_results') instead of an error; with no tool result yet, the error stands.
+#   Busy provider: Groq counts the quota per model, so a used-up LLM_MODEL hands the question to LLM_FAST_MODEL;
+#                  when both are used up the caller answers 429 with the wait. Raw tool output is never the answer.
 #   Speed: the tools of one LLM turn run in parallel; with on_event the answer streams word by word
 #          ('delta' events), and a 'reset' event clears it when the number check sends it back for a rewrite.
 #          The number check still runs on the whole text before the final 'done' result.
@@ -403,11 +403,7 @@ def answer(cfg, reader_pool, sandbox_pool, question, history=None, allow_sql=Tru
                 logger.warning('LLM quota used up for %s, switching to %s: %s', model, fallback, error)
                 model = fallback
                 continue
-            if not any(entry['ok'] and entry['tool'] != MORE_TOOLS for entry in trace):
-                raise                                  # nothing fetched yet: the caller answers 429 with the wait
-            final_text = tool_results_text(trace, error)
-            check = 'tool_results'
-            break
+            raise                                      # every answer is written by the AI: the caller answers 429
         if reply_usage is not None:
             usage['input_tokens'] += reply_usage.prompt_tokens
             usage['output_tokens'] += reply_usage.completion_tokens
@@ -488,51 +484,6 @@ def answer(cfg, reader_pool, sandbox_pool, question, history=None, allow_sql=Tru
                                        'at': datetime.datetime.now(datetime.UTC).isoformat()}))
     return {'answer': final_text, 'tools': trace, 'number_check': check, 'unsupported_numbers': problems,
             'route': route_used, 'model': model, 'usage': usage, 'duration_ms': duration_ms}
-
-
-MAX_ROWS_SHOWN = 10
-MAX_TEXT_SHOWN = 80                     # long texts (explanations, sources) are cut: the numbers are the point
-
-
-def short(value):
-    """Purpose: one value as text, a long text cut to MAX_TEXT_SHOWN characters."""
-    text = str(value)
-    if len(text) > MAX_TEXT_SHOWN:
-        return text[:MAX_TEXT_SHOWN].rstrip() + '...'
-    return text
-
-
-def pairs(row):
-    """Purpose: 'key: value, ...' for one dict, skipping empty values."""
-    return ', '.join(str(k) + ': ' + short(v) for k, v in row.items() if v not in (None, '', [], {}))
-
-
-def tool_results_text(trace, error):
-    """Purpose: the answer when the LLM is busy after tools ran: each tool's result, unworded but complete.
-    Arguments: trace - the tool trace so far; error - the provider's rate-limit error (for its wait time).
-    Returns: text with **bold** names and '- ' lines (the chat panel formats both)."""
-    wait = re.search(r'try again in ([0-9hms.]+)', str(error))
-    lines = ['**The AI is busy** (provider usage limit' + ('; try again in ' + wait.group(1).rstrip('.') if wait else '') +
-             '). These are the database results it already fetched, shown without a written explanation:']
-    for entry in trace:
-        if not entry['ok'] or entry['tool'] == MORE_TOOLS:
-            continue
-        lines.append('')
-        lines.append('**' + entry['tool'] + '** ' + to_json(entry['input']))
-        result = entry['result']
-        items = result.items() if isinstance(result, dict) else [('result', result)]
-        for key, value in items:
-            if isinstance(value, list):
-                lines.append('- ' + key + ':')
-                for row in value[:MAX_ROWS_SHOWN]:
-                    lines.append('- ' + (pairs(row) if isinstance(row, dict) else short(row)))
-                if len(value) > MAX_ROWS_SHOWN:
-                    lines.append('- ... ' + str(len(value) - MAX_ROWS_SHOWN) + ' more rows')
-            elif isinstance(value, dict):
-                lines.append('- ' + key + ': ' + pairs(value))
-            else:
-                lines.append('- ' + key + ': ' + short(value))
-    return '\n'.join(lines)
 
 
 def parse_arguments(text):

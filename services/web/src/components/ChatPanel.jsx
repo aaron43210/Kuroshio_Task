@@ -187,7 +187,6 @@ function Trace({ tools, check }) {
     pass: 'Every number was matched to the data.',
     retried: 'Every number was matched to the data (after one correction).',
     warning: 'Some numbers could not be matched to the data: treat them with care.',
-    tool_results: 'The AI was busy: these are the database results as they are, without a written explanation.',
   };
   return (
     <details className="trace">

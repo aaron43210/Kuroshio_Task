@@ -106,13 +106,13 @@ def test_only_core_tools_are_sent_until_more_tools_is_called(cfg, pools, monkeyp
     assert result['tools'][0]['tool'] == 'more_tools'
 
 
-def test_busy_provider_after_tools_returns_the_tool_results(cfg, pools, monkeypatch):
+def test_busy_provider_after_tools_raises_instead_of_raw_tool_output(cfg, pools, monkeypatch):
+    # Every answer is written by the AI: when it is busy after tools ran, the chat says so (429), no raw results
+    import openai
     first = reply(tool_calls=[tool_call('c1', 'get_alerts', {})])
-    monkeypatch.delenv('LLM_FAST_MODEL', raising=False)         # no second model: show the tool results
-    result, _ = run(cfg, pools, monkeypatch, [first, rate_limit()])
-    assert result['number_check'] == 'tool_results'
-    assert 'The AI is busy' in result['answer'] and 'try again in 6m59.9s' in result['answer']
-    assert '**get_alerts**' in result['answer'] and result['tools'][0]['ok']
+    monkeypatch.delenv('LLM_FAST_MODEL', raising=False)
+    with pytest.raises(openai.RateLimitError):
+        run(cfg, pools, monkeypatch, [first, rate_limit()])
 
 
 def test_busy_provider_before_any_tool_still_raises(cfg, pools, monkeypatch):

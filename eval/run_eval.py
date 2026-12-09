@@ -166,15 +166,13 @@ MIN_WAIT_S = 30                         # the token allowance refills over a min
 
 def ask(client, question):
     """Purpose: Step 2 - one question through the real chat endpoint.
-    Assumption: 429 means busy (gateway limit or provider quota): wait the time it names (or 20 s), then ask again.
-                So does a 200 whose number_check is 'tool_results' (the LLM ran out of quota after the tools ran)."""
+    Assumption: 429 means busy (gateway limit or provider quota): wait the time it names (or 20 s), then ask again."""
     for _try_no in range(RATE_LIMIT_TRIES):
         try:
             reply = client.post('/chat', json={'question': question}, timeout=180)
         except httpx.HTTPError as error:
             return None, str(error)
-        busy_after_tools = reply.status_code == 200 and reply.json().get('number_check') == 'tool_results'
-        if reply.status_code != 429 and not busy_after_tools:
+        if reply.status_code != 429:
             break
         wait = re.search(r'try again in ([0-9.]+)(ms|s|m)', reply.text, re.IGNORECASE)
         seconds = 20.0

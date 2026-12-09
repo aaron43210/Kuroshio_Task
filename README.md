@@ -208,7 +208,7 @@ benefit. The patterns that matter at this size are built in, in their simplest f
 |---|---|---|
 | Caching | yes | tool results cached for 30 s (shorter than the 40 s meter interval); pre-computed day totals (35 rows instead of 300,000 readings) |
 | Queueing | simple | alert wording runs in the background loop, only for new abnormal alerts, with a daily token budget; meters resend and ingest is safe to resend to |
-| Circuit breaker / graceful failure | simple | the chat fails fast ("busy, try again in N s"), shows raw tool results when the AI quota runs out, and works without an LLM key; the dashboard never needs the LLM |
+| Circuit breaker / graceful failure | simple | the chat switches to the second model when the first is out of quota, fails fast ("busy, try again in N s") when both are, and the rest works without an LLM key; the dashboard never needs the LLM |
 | Timeouts and isolation | yes | 500 ms per tool query, 2 s for ad-hoc SQL, separate database roles and connection pools |
 | Rate limiting | yes | 40 tool calls per second per key and client address (`api.rate_limit_per_s`) (browsers sharing the web key do not share one budget); the gateway limits the chat |
 | Safe retries | yes | a resent reading is never counted twice (key = machine + time; totals recomputed, never incremented) |
@@ -222,7 +222,7 @@ When each becomes worth adding:
 | Replication | going to production (losing the database means losing the data) | managed Postgres with a standby and backups; later a read replica for the tools |
 | Shared cache (Redis) | more than one tools-api worker | move the 30 s tool cache to Redis |
 | Message queue (MQTT / Kafka) | meters on unreliable networks, or thousands of meters | an edge gateway that buffers and resends |
-| Circuit breaker library | many users and a paid LLM with outages | open after N failures; show tool results directly |
+| Circuit breaker library | many users and a paid LLM with outages | open after N failures; switch provider |
 | Sharding | about 10,000+ machines, or many plants with separate data | partition by plant first; TimescaleDB already splits data into time chunks |
 
 ## Design trade-offs accepted
@@ -264,8 +264,8 @@ against a real bill.
    which saves about 1,500 tokens per call.
 2. The LLM picks tools; the server runs them with the read-only role. The answer shows every step.
 3. The number check compares each number and its unit with the tool results.
-4. If the LLM provider's quota runs out **after** the tools ran, the answer shows the database results as they are,
-   clearly marked, instead of an error. Before any tool ran, it says "busy, try again in N s".
+4. Every answer is written by the AI; raw tool output is never shown as the answer. If `LLM_MODEL`'s quota runs out,
+   the second model (`LLM_FAST_MODEL`) finishes the question; if both are used up, it says "busy, try again in N s".
 
 ## Evaluation
 
