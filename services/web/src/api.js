@@ -18,8 +18,8 @@ export class ApiError extends Error {
 
 async function post(path, body) {
   let response;
-  // All browsers share the 'web' key (20 tool calls a second), so a busy moment gives 429:
-  // wait a second and try again, up to 3 times. (The chat uses askStream: its 429 is the LLM limit, shown at once.)
+  // The tools-api limits calls per browser (config api.rate_limit_per_s), so a burst of clicks can give 429:
+  // wait 1, 2, then 3 seconds (plus a random part, so retries do not arrive together) and try again. (The chat uses askStream: its 429 is the LLM limit, shown at once.)
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       response = await fetch(API_BASE + path, {
@@ -31,7 +31,7 @@ async function post(path, body) {
       throw new ApiError(0, 'Cannot reach the server. Is `docker compose up` running?');
     }
     if (response.status !== 429) break;
-    await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 500));
+    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1) + Math.random() * 500));
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {

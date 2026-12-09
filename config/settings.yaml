@@ -88,7 +88,7 @@ dashboard:                      # served to the web app by GET /dashboard; nothi
     - {id: month, label: Last 28 days, days: 28, grain: hour}
 
 api:
-  rate_limit_per_s: 20          # tool calls per second per agent key
+  rate_limit_per_s: 40          # tool calls per second per agent key and client (one dashboard page sends up to 20 at once)
   sandbox_pool_max: 4           # connections for sql_readonly
   tool_cache_s: 30              # repeat tool calls are served from memory (below the 40 s interval); 0 = off
 

@@ -210,7 +210,7 @@ benefit. The patterns that matter at this size are built in, in their simplest f
 | Queueing | simple | alert wording runs in the background loop, only for new abnormal alerts, with a daily token budget; meters resend and ingest is safe to resend to |
 | Circuit breaker / graceful failure | simple | the chat fails fast ("busy, try again in N s"), shows raw tool results when the AI quota runs out, and works without an LLM key; the dashboard never needs the LLM |
 | Timeouts and isolation | yes | 500 ms per tool query, 2 s for ad-hoc SQL, separate database roles and connection pools |
-| Rate limiting | yes | 20 tool calls per second per key and client address (browsers sharing the web key do not share one budget); the gateway limits the chat |
+| Rate limiting | yes | 40 tool calls per second per key and client address (`api.rate_limit_per_s`) (browsers sharing the web key do not share one budget); the gateway limits the chat |
 | Safe retries | yes | a resent reading is never counted twice (key = machine + time; totals recomputed, never incremented) |
 | Replication | not yet | first step for production (below) |
 | Sharding | no | not needed below hundreds of millions of rows a day |
