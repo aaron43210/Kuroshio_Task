@@ -305,7 +305,8 @@ What makes it feel faster:
   instead of after the whole answer. The number check still runs on the full text; if it sends the answer back for
   a rewrite, the shown text is cleared and replaced. Only the final answer is the checked one.
 - **Parallel tools:** the tools the LLM asks for in one turn run at the same time (`llm.parallel_tools`).
-- **Optional fast model:** `LLM_FAST_MODEL` in `.env` words fast-path answers (one given result) with a smaller model.
+- **Second model for quick questions:** `LLM_FAST_MODEL=openai/gpt-oss-20b` words fast-path answers (one given result).
+  Groq counts the daily quota per model, so this doubles the daily room; harder questions stay on `LLM_MODEL`.
 - **Shorter tool list:** the hidden tools are listed by name and a few words only.
 
 ## Performance
