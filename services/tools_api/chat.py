@@ -58,7 +58,8 @@ Rules:
    "The weekend" = {weekend_names}; the most recent one is {weekend_start} to {weekend_end} (use start/end).
    If the asked period starts after the newest reading, say there is no data yet and give the newest reading.
    "The last N minutes" = start/end ending at the newest reading. "So far", "till now", "in total", "all data" or
-   "ever" with no other period = period="all". For tools with a period: {period_help}
+   "ever" with no other period = period="all". "In a year", "per year" or "yearly" for a saving or cost means the
+   annualised_* value over period="all", not last_year. For tools with a period: {period_help}
 5. Prefer layer 1-2 tools; use query_measures / find_events for anything else; sql_readonly only if
    nothing else can express the question, and then say the answer is an ad-hoc query. Per-phase current, voltage,
    power factor and other meter values are in the data: use query_measures (call more_tools first if it is not in
@@ -399,9 +400,12 @@ def answer(cfg, reader_pool, sandbox_pool, question, history=None, allow_sql=Tru
     problems = []
     final_text = None
 
+    first_model = model
     tried = {model}                     # models already used for this question (each is tried once)
-    waited = False                      # one wait for a per-minute limit per question
-    for _round_no in range(cfg.settings['llm']['max_tool_rounds'] + retries_left + 2 + len(fallback_models(cfg))):
+    waits_left = cfg.settings['llm']['chat_waits']   # waits for a per-minute limit per question
+    models_count = len(fallback_models(cfg)) + 1
+    attempts = cfg.settings['llm']['tool_call_retries'] * models_count + models_count + 1
+    for _round_no in range(cfg.settings['llm']['max_tool_rounds'] + retries_left + 2 + attempts):
         try:
             request = {'model': model, 'max_tokens': cfg.settings['llm']['max_tokens'], 'messages': messages}
             options = (cfg.settings['llm'].get('model_options') or {}).get(model)
@@ -411,34 +415,50 @@ def answer(cfg, reader_pool, sandbox_pool, question, history=None, allow_sql=Tru
                 request['tools'] = tools
                 request['tool_choice'] = 'auto'
             message, reply_usage = complete(client, request, on_event)
-        except openai.RateLimitError as error:
-            # Groq counts the quota per model: when this model is used up, the next model finishes the question
-            fallback = next((m for m in fallback_models(cfg) if m not in tried), None)
-            if fallback:
-                logger.warning('LLM quota used up for %s, switching to %s: %s', model, fallback, error)
-                model = fallback
-                tried.add(model)
-                continue
-            # All models busy: a per-minute limit frees up in seconds, so wait once rather than fail
-            wait_s = retry_seconds(error)
-            if not waited and wait_s is not None and wait_s <= cfg.settings['llm']['chat_wait_max_s']:
-                waited = True
-                logger.warning('LLM per-minute limit on every model, waiting %.0f s', wait_s)
+        except openai.APIError as error:
+            text = str(error).lower()
+            refused = any(mark in text for mark in TOOL_CALL_REFUSED)
+            too_large = getattr(error, 'status_code', None) == 413      # over this model's input-tokens limit
+            busy = isinstance(error, openai.RateLimitError)
+            if refused:
+                # A malformed tool call, or a tool not offered yet (also mid-stream): offer every tool and ask again
+                tools = all_tools if tools is not None else None
+                emit({'type': 'reset'})
+                malformed_left = malformed_left - 1
+                if malformed_left > 0:
+                    continue
+                malformed_left = cfg.settings['llm']['tool_call_retries']
+            if not (refused or too_large or busy):
+                raise
+            wait_s = retry_seconds(error) if busy else cfg.settings['llm']['chat_wait_max_s']
+            short_wait = waits_left > 0 and wait_s is not None and wait_s <= cfg.settings['llm']['chat_wait_max_s']
+            if busy and short_wait and route_used == 'tools' and model == first_model:
+                # Tool questions need the strongest model: a per-minute limit frees up in seconds, so wait for it
+                # rather than hand the question to a model that calls tools less reliably
+                waits_left = waits_left - 1
+                logger.warning('LLM %s at its per-minute limit, waiting %.0f s', model, wait_s)
                 emit({'type': 'wait', 'seconds': round(wait_s)})
                 time.sleep(wait_s)
                 continue
-            raise                                      # every answer is written by the AI: the caller answers 429
-        except openai.APIError as error:
-            # Groq refuses a malformed tool call, or a call to a tool not offered yet (it may also arrive mid-stream):
-            # offer every tool and ask once more
-            text = str(error).lower()
-            if any(mark in text for mark in TOOL_CALL_REFUSED) and malformed_left > 0:
-                malformed_left = malformed_left - 1
-                if tools is not None:
-                    tools = all_tools
-                emit({'type': 'reset'})
+            # Hand the question to the next model (Groq counts limits per model; another model may also call
+            # tools more reliably)
+            fallback = next((m for m in fallback_models(cfg) if m not in tried), None)
+            if fallback:
+                logger.warning('LLM %s for %s, switching to %s: %s', 'busy' if busy else 'failed', model, fallback, error)
+                model = fallback
+                tried.add(model)
                 continue
-            raise
+            # Every model tried: per-minute limits free up within a minute, so wait once, then go on with the
+            # provider's wait (busy) or start again on the first model
+            if short_wait:
+                waits_left = waits_left - 1
+                logger.warning('LLM unavailable on every model, waiting %.0f s', wait_s)
+                emit({'type': 'wait', 'seconds': round(wait_s)})
+                time.sleep(wait_s)
+                if not busy:
+                    model = first_model
+                continue
+            raise                                      # every answer is written by the AI: the caller says so
         if reply_usage is not None:
             usage['input_tokens'] += reply_usage.prompt_tokens
             usage['output_tokens'] += reply_usage.completion_tokens

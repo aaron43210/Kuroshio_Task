@@ -114,7 +114,7 @@ side by side (*horizontal scaling*).
 |---|---|
 | Stored totals against an independent pandas calculation | 14 / 14 |
 | Every tool, every machine and period, against pandas | 1,062 / 1,062 |
-| Unit tests | 143 pass |
+| Unit tests | 147 pass |
 | AI questions with known answers, plus must-refuse questions | EVAL_LINE |
 
 ## 10. Honest limits

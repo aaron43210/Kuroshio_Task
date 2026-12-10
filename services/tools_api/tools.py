@@ -792,8 +792,8 @@ TOOLS = [
      'rising current-unbalance trend, data-suspect marks).',
      {'as_of': {'type': 'string', 'description': 'optional local date-time; default = newest reading'}}),
     ('estimate_savings', estimate_savings, 2,
-     'What-if: kWh, AED and kg CO2 saved by switching idle machines off after N minutes, for the period and '
-     'annualised. ' + PERIOD_HELP,
+     'What-if: kWh, AED and kg CO2 saved by switching idle machines off after N minutes. saved_* = in the period '
+     'only; annualised_* = per year (use these for "a year" / "per year" questions). ' + PERIOD_HELP,
      dict(RANGE_PROPS, machines=MACHINES_PROP, switch_off_after_min={'type': 'integer'})),
     ('get_report', get_report, 2,
      'A whole report in one call (monthly, yearly or any period): totals, per machine, per month, change vs the '

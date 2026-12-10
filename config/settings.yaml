@@ -115,6 +115,7 @@ llm:
   parallel_tools: 4             # tools asked for in one LLM turn run at the same time (each takes 1 pool connection)
   fast_model_env: LLM_FAST_MODEL   # optional: a faster model for fast-path answers (only words one given result);
                                    # unset = the main model
+  chat_waits: 2                 # at most this many such waits per question
   chat_wait_max_s: 60           # all models at their per-minute limit: wait up to this long once, then say busy
   fallback_models_env: LLM_FALLBACK_MODELS   # optional, comma-separated: tried in order after LLM_FAST_MODEL when a
                                              # model's quota is used up (Groq counts the quota per model)

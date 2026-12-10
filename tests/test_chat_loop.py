@@ -191,14 +191,16 @@ def test_question_with_a_date_takes_the_tool_loop(cfg, pools, monkeypatch):
     assert result['route'] == 'tools' and len(client.requests) == 2 and 'get_energy_cost' in client.tool_lists[0]
 
 
-def test_every_model_at_its_minute_limit_waits_once_then_answers(cfg, pools, monkeypatch):
-    # A per-minute limit frees up in seconds: wait the provider's time once instead of failing
-    monkeypatch.setenv('LLM_FAST_MODEL', 'second-model')
-    monkeypatch.delenv('LLM_FALLBACK_MODELS', raising=False)
-    slept = []
-    monkeypatch.setattr(chat.time, 'sleep', slept.append)
-    result, _ = run(cfg, pools, monkeypatch, [rate_limit_in('40s'), rate_limit_in('40s'), reply('Done.')])
-    assert slept == [40.0] and result['answer'] == 'Done.'
+def test_a_tool_question_waits_for_the_main_model_at_its_minute_limit(cfg, pools, monkeypatch):
+    # The main model calls tools most reliably: a short per-minute limit is waited out, not handed over
+    result, models = run_models(cfg, pools, monkeypatch, [rate_limit_in('40s'), reply('Done.')], ['second-model'])
+    assert models == ['main-model', 'main-model'] and result['answer'] == 'Done.'
+
+
+def test_after_its_waits_the_question_goes_to_the_next_model(cfg, pools, monkeypatch):
+    replies = [rate_limit_in('40s'), rate_limit_in('40s'), rate_limit_in('40s'), reply('Done.')]
+    result, models = run_models(cfg, pools, monkeypatch, replies, ['second-model'])
+    assert models == ['main-model', 'main-model', 'main-model', 'second-model'] and result['answer'] == 'Done.'
 
 
 def test_a_long_wait_is_not_waited_out(cfg, pools, monkeypatch):
@@ -256,3 +258,50 @@ def test_a_number_from_the_question_alone_is_not_trusted(cfg, pools, monkeypatch
     result = chat.answer(cfg, pools[0], pools[1], question)
     assert result['number_check'] == 'retried'
     assert 'Number check failed' in client.requests[1][-1]['content']
+
+
+def refused_call():
+    """Purpose: Groq's error for a tool call it refuses (a made-up tool name)."""
+    import httpx
+    import openai
+    return openai.APIError("tool call validation failed: attempted to call tool 'sql_rectively' which was not in "
+                           "request.tools", request=httpx.Request('POST', 'https://api.groq.com'), body=None)
+
+
+def too_large():
+    """Purpose: Groq's 413 when one request is over a model's input-tokens-per-minute limit."""
+    import httpx
+    import openai
+    response = httpx.Response(413, request=httpx.Request('POST', 'https://api.groq.com/openai/v1/chat/completions'))
+    return openai.APIStatusError('Request too large for model on input tokens per minute (ITPM)', response=response,
+                                 body=None)
+
+
+def run_models(cfg, pools, monkeypatch, replies, fallbacks):
+    """Purpose: run one question and record which model each request went to."""
+    monkeypatch.setenv('LLM_FAST_MODEL', fallbacks[0])
+    monkeypatch.setenv('LLM_FALLBACK_MODELS', ','.join(fallbacks[1:]))
+    monkeypatch.setattr(chat.time, 'sleep', lambda s: None)
+    client = FakeClient(replies)
+    models = []
+    original = client.create
+    client.chat.completions.create = lambda **request: models.append(request['model']) or original(**request)
+    monkeypatch.setattr(llm, 'get_client', lambda cfg, max_retries=None: (client, 'main-model'))
+    return chat.answer(cfg, pools[0], pools[1], 'How many alerts are there?'), models
+
+
+def test_a_model_that_keeps_garbling_tool_calls_hands_over_to_the_next(cfg, pools, monkeypatch):
+    result, models = run_models(cfg, pools, monkeypatch, [refused_call(), refused_call(), reply('Done.')],
+                                ['second-model'])
+    assert models == ['main-model', 'main-model', 'second-model'] and result['answer'] == 'Done.'
+
+
+def test_a_request_too_large_for_one_model_goes_to_the_next(cfg, pools, monkeypatch):
+    result, models = run_models(cfg, pools, monkeypatch, [too_large(), reply('Done.')], ['second-model'])
+    assert models == ['main-model', 'second-model'] and result['answer'] == 'Done.'
+
+
+def test_when_every_model_failed_it_waits_once_and_starts_again_on_the_first(cfg, pools, monkeypatch):
+    replies = [too_large(), refused_call(), refused_call(), reply('Done.')]
+    result, models = run_models(cfg, pools, monkeypatch, replies, ['second-model'])
+    assert models == ['main-model', 'second-model', 'second-model', 'main-model'] and result['answer'] == 'Done.'
