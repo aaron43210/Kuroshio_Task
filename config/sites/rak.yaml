@@ -3,6 +3,7 @@ site_id: rak
 display_name: Hamra Polymers, Ras Al Khaimah
 utility: Etihad Water and Electricity (EtihadWE)
 currency: AED
+weekend_days: [5, 6]              # Saturday and Sunday (UAE since 2022); Monday = 0
 vat_pct: 5                        # shown separately; all costs in this system exclude VAT
 
 tariffs:                          # versioned by date; each day stores the id it used

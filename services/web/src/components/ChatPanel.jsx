@@ -92,9 +92,10 @@ export default function ChatPanel() {
     setLive({ text: '', steps: [] });
     try {
       const result = await askStream(q, history, event => {
-        if (event.type === 'tool') setLive(prev => ({ ...prev, steps: [...prev.steps, event.tool] }));
-        if (event.type === 'delta') setLive(prev => ({ ...prev, text: prev.text + event.text }));
+        if (event.type === 'tool') setLive(prev => ({ ...prev, steps: [...prev.steps, event.tool], wait: 0 }));
+        if (event.type === 'delta') setLive(prev => ({ ...prev, text: prev.text + event.text, wait: 0 }));
         if (event.type === 'reset') setLive(prev => ({ ...prev, text: '' }));
+        if (event.type === 'wait') setLive(prev => ({ ...prev, wait: event.seconds }));
       });
       // The checked answer replaces the streamed text (they differ only after a number-check rewrite)
       setMessages(prev => [...prev, { role: 'assistant', content: result.answer, tools: result.tools,
@@ -165,7 +166,8 @@ export default function ChatPanel() {
         )}
         {busy && !(live && live.text) && (
           <div className="typing">
-            {live && live.steps.length ? (TOOL_NAMES[live.steps[live.steps.length - 1]] || 'Reading your data') + '...'
+            {live && live.wait ? 'The AI is busy for a moment: waiting about ' + live.wait + ' s, then continuing...'
+              : live && live.steps.length ? (TOOL_NAMES[live.steps[live.steps.length - 1]] || 'Reading your data') + '...'
               : 'Working on it: reading your data...'}
           </div>
         )}

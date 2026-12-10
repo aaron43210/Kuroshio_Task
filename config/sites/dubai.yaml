@@ -4,6 +4,7 @@ display_name: Hamra Polymers, Dubai (planned)
 utility: Dubai Electricity and Water Authority (DEWA)
 currency: AED
 vat_pct: 5
+weekend_days: [5, 6]              # Saturday and Sunday (UAE since 2022); Monday = 0
 
 tariffs:
   - id: dewa_industrial_slab

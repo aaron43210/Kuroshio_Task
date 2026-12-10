@@ -19,6 +19,7 @@ x-app-env: &app-env
   GROQ_API_KEY: ${GROQ_API_KEY:-}
   LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
   LLM_FAST_MODEL: ${LLM_FAST_MODEL:-}            # optional faster model for fast-path answers
+  LLM_FALLBACK_MODELS: ${LLM_FALLBACK_MODELS:-}  # optional, comma-separated: used when the models above are out of quota
 
 services:
   postgres:

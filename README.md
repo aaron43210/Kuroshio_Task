@@ -17,7 +17,7 @@ All numbers below were measured on this repository, on 2026-12-09, on a laptop w
 |---|---|---|
 | Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
 | Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
-| Unit and integration tests | **133 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
+| Unit and integration tests | **143 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
 | Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
 | Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
 | Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
@@ -276,7 +276,7 @@ against a real bill.
 | D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
 | D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
 | D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
-| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings, failover | **133 pass** |
+| unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings, failover | **143 pass** |
 
 Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
 through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
@@ -307,7 +307,11 @@ What makes it feel faster:
 - **Parallel tools:** the tools the LLM asks for in one turn run at the same time (`llm.parallel_tools`).
 - **Second model for quick questions:** `LLM_FAST_MODEL=openai/gpt-oss-20b` words fast-path answers (one given result).
   Groq counts the daily quota per model, so this doubles the daily room; harder questions stay on `LLM_MODEL`.
-  When `LLM_MODEL`'s quota is used up mid-question, the second model finishes the question instead of failing.
+  When a model's quota is used up mid-question, the next one finishes it: `LLM_FAST_MODEL`, then the
+  comma-separated `LLM_FALLBACK_MODELS` (e.g. `qwen/qwen3.8-27b`). If every model is at its per-minute limit, the
+  chat waits once (up to `llm.chat_wait_max_s`); only then does it say "busy".
+- **Fewer tokens per question:** answer space `llm.max_tokens: 700` (Groq counts it against the per-minute limit),
+  the last `llm.history_turns: 4` turns, and `reasoning_effort: low` for gpt-oss (`llm.model_options`).
 - **Shorter tool list:** the hidden tools are listed by name and a few words only.
 
 ## Performance
@@ -369,7 +373,7 @@ queries flat. The first changes would be the read replica and the shared cache.
 config/          rules and researched facts (site, tariff, thresholds, machines, LLM settings)
 sql/schema.sql   tables, views and indexes (chunk sizes, compression and retention come from settings.yaml)
 services/        gateway, web (React), ingest, tools_api, shared
-tests/           133 tests (pytest)
+tests/           143 tests (pytest)
 eval/            check_metrics, check_tools, run_eval (copilot), bench (speed), questions.yaml
 docs/            explainer, research memo and log, performance report, diagrams
 ```

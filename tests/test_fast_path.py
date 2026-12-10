@@ -59,7 +59,7 @@ def test_compact_result_is_a_table_without_prose_and_bookkeeping(cfg):
               'provenance': {'range_used': ['2026-11-30', '2026-12-07'], 'tables': ['agg_day'], 'query_ms': 3.3}}
     text = chat.compact_result(cfg, result)
     assert text.splitlines()[0] == 'rows (machine | energy_kwh):'
-    assert '"chiller" | 4294.46' in text and '0.004567' in text
+    assert '"Chiller" | 4294.46' in text and '0.004567' in text      # the machine's name, not its id
     assert 'long text' not in text and 'agg_day' not in text and 'range_used' in text
 
 
@@ -68,3 +68,19 @@ def test_period_rules_are_sent_once_not_in_every_tool(cfg):
     assert all(PERIOD_HELP not in schema['function']['description'] for schema in all_tools)
     assert any(PERIOD_HELP in schema['function']['description'] for schema in tool_schemas())   # /tools keeps it
     assert '{period_help}' in chat.SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize('phrase', ['so far', 'till now', 'in total'])
+def test_so_far_means_all_the_data(cfg, phrase):
+    # "Total energy used so far" is the whole history, not this month
+    routed = intent.route(cfg, 'What is the energy cost ' + phrase + '?')
+    assert routed is not None and routed[1].get('period') == 'all'
+
+
+def test_prompt_knows_the_weekday_and_the_last_weekend(cfg):
+    # The LLM cannot work out weekdays itself: "the weekend" before Monday 2026-12-07 is Sat 5 - Sun 6 December
+    import datetime
+    words = chat.day_words(cfg, datetime.date(2026, 12, 7))
+    assert words['weekday'] == 'Monday'
+    assert (words['weekend_start'], words['weekend_end']) == ('2026-12-05', '2026-12-06')
+    assert chat.day_words(cfg, datetime.date(2026, 12, 6))['weekend_end'] == '2026-12-06'   # Sunday itself
