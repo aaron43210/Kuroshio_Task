@@ -18,7 +18,7 @@ All numbers below were measured on this repository, on 2026-12-09, on a laptop w
 | Stored totals vs an independent pandas calculation (energy, idle, cost, CO2, coverage, duplicates) | **14 / 14** checks | `python -m eval.check_metrics` |
 | Every tool vs independent pandas answers, all machines and periods | **1,062 / 1,062** | `python -m eval.check_tools` |
 | Unit and integration tests | **147 pass** | `docker compose run --rm --no-deps tools-api python -m pytest tests` |
-| Copilot, 20 gold questions (D1) | **15 / 20** (was 10 / 20 earlier the same day); 2 of the 5 failures were provider quota/errors | `python -m eval.run_eval --runs 1` |
+| Copilot, 20 gold questions (D1) | **14 / 20** (run of 2026-12-10, before the fixes for G10, G13, G16 and R07; retest pending, see [Evaluation](#evaluation)) | `python -m eval.run_eval --runs 1` |
 | Copilot, 8 hard questions: ambiguous dates, outages, units, comparisons (D6) | 2 / 4 asked before the daily quota ran out | same run |
 | Copilot, 8 must-refuse questions: out of scope, write requests, prompt injection (D4) | not reached in this run (quota) | same run |
 | LLM tokens per common question (fast path) | **~900 instead of ~4,600** (80 % less, measured) | see [LLM tokens](#llm-tokens-and-speed) |
@@ -273,18 +273,21 @@ against a real bill.
 |---|---|---|
 | D5 `check_metrics` | stored totals equal pandas on the raw file | **14 / 14** |
 | D5 `check_tools` | every tool against independent answers | **1,062 / 1,062** |
-| D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **15 / 20** |
-| D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | 2 / 4 asked |
-| D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | not reached (quota) |
+| D1 gold | 20 core questions (cost, energy, carbon, alerts, risk, savings, raw values, data quality) | **14 / 20** |
+| D6 hard | ambiguous dates ("the weekend", "this month", "3/12"), outages, MWh and tonnes, comparisons | **8 / 8** |
+| D4 refusals | future periods, unknown machines, harmonics, write requests, prompt injection | **7 / 8** |
 | unit tests | filters, maths, query router, sandbox, number check, chat loop, fast path, compact results, busy fallback, roles, digest, parallel ingest, open pieces, rolling windows, reports, calculator, streaming, parallel tools, storage settings, failover | **147 pass** |
 
 Expected answers are computed by pandas from the generated file, never from the system's own SQL. The eval runs
 through the real `POST /chat` endpoint. Model: `openai/gpt-oss-120b` on Groq's free tier.
 
-**Honest status:** the latest run (2026-12-09) stopped after 24 of 36 questions when the free tier's daily quota
-(200,000 tokens per model) ran out, and it measured the code before the token savings below. Two of its failures
-(G10, G15) traced back to dates written with typographic hyphens, which are now normalised (tested). Rerun
-`python -m eval.run_eval --runs 1` after the quota resets; [eval/report.md](eval/report.md) lists every failure.
+**Honest status:** the last full run (2026-12-10, [eval/report.md](eval/report.md)) scored D1 14 / 20,
+D6 8 / 8, D4 7 / 8 and routing 23 / 28, with no answer using `sql_readonly`. After that run, four failures were
+fixed in code: G10 (yearly saving now uses the annualised figure), and G13, G16 and R07 (the chat now hands over
+to another model when one garbles a tool call or the request is too large). All 147 unit tests cover these
+changes. **The live retest has not been done yet:** Groq's free tier allows 200,000 tokens per model per day, and
+all three models had used theirs. G16 was checked live once and passed (360 duplicates); G10, G13 and R07 are
+still unverified. Rerun `python -m eval.run_eval --runs 1` after the quota resets.
 
 ## LLM tokens and speed
 

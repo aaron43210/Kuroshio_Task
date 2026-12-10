@@ -2,6 +2,8 @@
 
 Generated 2026-12-10 06:57 UTC by `python -m eval.run_eval`. Expected answers come from pandas on the generated file.
 
+> **Note:** this run is from before the fixes for G10, G13, G16 and R07. The rerun has not been done yet because the Groq free-tier daily limit (200,000 tokens per model) was used up on all three models.
+
 Model: openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b. Runs per gold question: 1. A "busy" reply (provider quota) is waited out and asked again, never scored.
 
 | Dataset | Passed | Total | Score | Target |

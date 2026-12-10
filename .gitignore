@@ -17,3 +17,4 @@ services/web/dist/
 
 # The company's task brief (not ours to publish)
 docs/Kuroshio-AI-Take-Home-Task-B.pdf
+.DS_Store
